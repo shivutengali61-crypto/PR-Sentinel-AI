@@ -1,0 +1,271 @@
+
+import pytest
+
+from backend.app.services.rule_engine import (
+    analyze_added_lines,
+    analyze_changed_files,
+)
+
+
+def test_detect_hardcoded_secret():
+    findings = analyze_added_lines(
+        "config.py",
+        ['api_key = "sk_live_123456789"'],
+    )
+
+    assert len(findings) == 1
+    assert findings[0]["rule_id"] == "SEC001"
+    assert findings[0]["severity"] == "Critical"
+
+
+def test_ignore_secret_placeholder():
+    findings = analyze_added_lines(
+        "config.py",
+        ['api_key = "your_api_key"'],
+    )
+
+    assert findings == []
+
+
+def test_detect_eval():
+    findings = analyze_added_lines(
+        "app.py",
+        ['result = eval(user_input)'],
+    )
+
+    assert any(f["rule_id"] == "SEC002" for f in findings)
+
+
+def test_detect_exec():
+    findings = analyze_added_lines(
+        "app.py",
+        ['exec(user_code)'],
+    )
+
+    assert any(f["rule_id"] == "SEC002" for f in findings)
+
+
+def test_detect_sql_injection():
+    findings = analyze_added_lines(
+        "database.py",
+        ['cursor.execute(f"SELECT * FROM users WHERE id = {user_id}")'],
+    )
+
+    assert any(f["rule_id"] == "SEC003" for f in findings)
+
+
+def test_detect_print_debug_statement():
+    findings = analyze_added_lines(
+        "app.py",
+        ['print("debug information")'],
+    )
+
+    assert any(f["rule_id"] == "QUAL001" for f in findings)
+
+
+def test_detect_console_log():
+    findings = analyze_added_lines(
+        "app.js",
+        ['console.log("debug information")'],
+    )
+
+    assert any(f["rule_id"] == "QUAL001" for f in findings)
+
+
+def test_detect_empty_exception_handler():
+    findings = analyze_added_lines(
+        "app.py",
+        [
+            "try:",
+            "    risky_operation()",
+            "except Exception:",
+            "    pass",
+        ],
+    )
+
+    assert any(f["rule_id"] == "QUAL002" for f in findings)
+
+
+def test_ignore_comments_and_empty_lines():
+    findings = analyze_added_lines(
+        "app.py",
+        [
+            "",
+            "# print('debug')",
+            "# api_key = 'secret_value_123'",
+        ],
+    )
+
+    assert findings == []
+
+
+def test_finding_contains_file_and_line_information():
+    findings = analyze_added_lines(
+        "config.py",
+        [
+            "# Configuration",
+            "",
+            'api_key = "sk_live_123456789"',
+        ],
+    )
+
+    assert len(findings) == 1
+    assert findings[0]["filename"] == "config.py"
+    assert findings[0]["line_number"] == 3
+    assert findings[0]["code"] == 'api_key = "sk_live_123456789"'
+
+
+def test_analyze_multiple_changed_files():
+    result = analyze_changed_files(
+        [
+            {
+                "filename": "config.py",
+                "added_lines": ['api_key = "sk_live_123456789"'],
+            },
+            {
+                "filename": "app.py",
+                "added_lines": ['print("debug")'],
+            },
+        ]
+    )
+
+    assert result["total_findings"] == 2
+    assert result["severity_counts"]["Critical"] == 1
+    assert result["severity_counts"]["Low"] == 1
+    assert len(result["findings"]) == 2
+
+
+def test_empty_changed_files():
+    result = analyze_changed_files([])
+
+    assert result["total_findings"] == 0
+    assert result["findings"] == []
+    assert result["severity_counts"] == {
+        "Critical": 0,
+        "High": 0,
+        "Medium": 0,
+        "Low": 0,
+    }
+
+
+def test_reject_invalid_files_input():
+    with pytest.raises(ValueError):
+        analyze_changed_files("not a list")
+
+
+def test_reject_invalid_file_entry():
+    with pytest.raises(ValueError):
+        analyze_changed_files(["not a dictionary"])
+
+
+def test_reject_invalid_added_lines():
+    with pytest.raises(ValueError):
+        analyze_changed_files(
+            [{"filename": "app.py", "added_lines": "not a list"}]
+        )
+
+
+# GitHub line-number tests.
+
+
+def test_detect_eval_with_actual_github_line_number():
+    findings = analyze_added_lines(
+        "app.py",
+        [{"line_number": 42, "content": "result = eval(user_input)"}],
+    )
+
+    assert len(findings) == 1
+    assert findings[0]["rule_id"] == "SEC002"
+    assert findings[0]["line_number"] == 42
+
+
+def test_backward_compatibility_with_string_lines():
+    findings = analyze_added_lines(
+        "app.py",
+        [
+            "# Existing code",
+            "",
+            "result = eval(user_input)",
+        ],
+    )
+
+    assert len(findings) == 1
+    assert findings[0]["line_number"] == 3
+
+
+def test_analyze_changed_files_prefers_line_details():
+    result = analyze_changed_files(
+        [
+            {
+                "filename": "app.py",
+                "added_lines": ["print('old format')"],
+                "added_line_details": [
+                    {
+                        "line_number": 25,
+                        "content": "eval(user_input)",
+                    }
+                ],
+            }
+        ]
+    )
+
+    assert result["total_findings"] == 1
+    assert result["findings"][0]["rule_id"] == "SEC002"
+    assert result["findings"][0]["line_number"] == 25
+
+
+# SEC004: Path traversal tests.
+
+
+def test_detect_path_traversal_unix():
+    findings = analyze_added_lines(
+        "download.py",
+        ['file_path = "../../etc/passwd"'],
+    )
+
+    assert len(findings) == 1
+    assert findings[0]["rule_id"] == "SEC004"
+    assert findings[0]["severity"] == "High"
+
+
+def test_detect_path_traversal_windows():
+    findings = analyze_added_lines(
+        "download.py",
+        [r'file_path = "..\..\windows\win.ini'],
+    )
+
+    assert any(f["rule_id"] == "SEC004" for f in findings)
+
+
+def test_detect_encoded_path_traversal():
+    findings = analyze_added_lines(
+        "download.py",
+        ['file_path = "%2e%2e%2fsecret.txt"'],
+    )
+
+    assert any(f["rule_id"] == "SEC004" for f in findings)
+
+
+def test_ignore_safe_file_path():
+    findings = analyze_added_lines(
+        "download.py",
+        ['file_path = "documents/report.pdf"'],
+    )
+
+    assert not any(f["rule_id"] == "SEC004" for f in findings)
+
+
+def test_path_traversal_preserves_github_line_number():
+    findings = analyze_added_lines(
+        "download.py",
+        [
+            {
+                "line_number": 73,
+                "content": 'file_path = "../../etc/passwd"',
+            }
+        ],
+    )
+
+    assert len(findings) == 1
+    assert findings[0]["rule_id"] == "SEC004"
+    assert findings[0]["line_number"] == 73
