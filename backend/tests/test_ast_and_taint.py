@@ -3,7 +3,6 @@
 from backend.app.services.ast_analyzer import analyze_files_ast, analyze_python_ast
 from backend.app.services.taint_analyzer import analyze_files_taint, analyze_python_taint
 
-
 # ---------------------------------------------------------------------------
 # AST analyzer tests
 # ---------------------------------------------------------------------------
