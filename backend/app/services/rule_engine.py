@@ -56,6 +56,14 @@ INSECURE_DESERIALIZATION_PATTERN = re.compile(
 )
 
 
+# SEC006: Detect potentially unsafe server-side HTTP requests.
+SSRF_PATTERN = re.compile(
+    r"\b(?:requests|httpx)\s*\.\s*"
+    r"(?:get|post|put|delete|patch|request)\s*"
+    r"\(\s*([A-Za-z_]\w*)"
+)
+
+
 def _finding(
     rule_id: str,
     severity: str,
@@ -221,7 +229,22 @@ def analyze_added_lines(
                 )
             )
 
-        # Rule 6: Debug output.
+        # Rule 6: Potential Server-Side Request Forgery.
+        if SSRF_PATTERN.search(line):
+            findings.append(
+                _finding(
+                    "SEC006",
+                    "High",
+                    "Potential Server-Side Request Forgery (SSRF)",
+                    "An HTTP request uses a variable URL that may be controlled by an untrusted user.",
+                    "Validate and restrict destination URLs. Block private, loopback, and link-local IP addresses, and use an allowlist of trusted hosts.",
+                    filename,
+                    line_number,
+                    line,
+                )
+            )
+
+        # Rule 7: Debug output.
         if any(
             pattern.search(line)
             for pattern in DEBUG_PATTERNS
@@ -239,7 +262,7 @@ def analyze_added_lines(
                 )
             )
 
-    # Rule 7: Empty exception handler.
+    # Rule 8: Empty exception handler.
     for index, (line_number, line) in enumerate(normalized_lines):
 
         if re.match(r"^\s*except\b.*:\s*(#.*)?$", line):

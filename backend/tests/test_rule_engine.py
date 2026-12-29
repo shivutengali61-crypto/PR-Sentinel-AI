@@ -7,6 +7,8 @@ from backend.app.services.rule_engine import (
 )
 
 
+# SEC001: Hardcoded credentials tests.
+
 def test_detect_hardcoded_secret():
     findings = analyze_added_lines(
         "config.py",
@@ -27,10 +29,12 @@ def test_ignore_secret_placeholder():
     assert findings == []
 
 
+# SEC002: Dangerous dynamic execution tests.
+
 def test_detect_eval():
     findings = analyze_added_lines(
         "app.py",
-        ['result = eval(user_input)'],
+        ["result = eval(user_input)"],
     )
 
     assert any(f["rule_id"] == "SEC002" for f in findings)
@@ -39,11 +43,13 @@ def test_detect_eval():
 def test_detect_exec():
     findings = analyze_added_lines(
         "app.py",
-        ['exec(user_code)'],
+        ["exec(user_code)"],
     )
 
     assert any(f["rule_id"] == "SEC002" for f in findings)
 
+
+# SEC003: SQL injection tests.
 
 def test_detect_sql_injection():
     findings = analyze_added_lines(
@@ -53,6 +59,8 @@ def test_detect_sql_injection():
 
     assert any(f["rule_id"] == "SEC003" for f in findings)
 
+
+# QUAL001: Debug output tests.
 
 def test_detect_print_debug_statement():
     findings = analyze_added_lines(
@@ -72,6 +80,8 @@ def test_detect_console_log():
     assert any(f["rule_id"] == "QUAL001" for f in findings)
 
 
+# QUAL002: Empty exception handler tests.
+
 def test_detect_empty_exception_handler():
     findings = analyze_added_lines(
         "app.py",
@@ -85,6 +95,8 @@ def test_detect_empty_exception_handler():
 
     assert any(f["rule_id"] == "QUAL002" for f in findings)
 
+
+# General rule engine tests.
 
 def test_ignore_comments_and_empty_lines():
     findings = analyze_added_lines(
@@ -167,7 +179,6 @@ def test_reject_invalid_added_lines():
 
 # GitHub line-number tests.
 
-
 def test_detect_eval_with_actual_github_line_number():
     findings = analyze_added_lines(
         "app.py",
@@ -215,7 +226,6 @@ def test_analyze_changed_files_prefers_line_details():
 
 
 # SEC004: Path traversal tests.
-
 
 def test_detect_path_traversal_unix():
     findings = analyze_added_lines(
@@ -270,8 +280,8 @@ def test_path_traversal_preserves_github_line_number():
     assert findings[0]["rule_id"] == "SEC004"
     assert findings[0]["line_number"] == 73
 
-# SEC005: Insecure deserialization tests.
 
+# SEC005: Insecure deserialization tests.
 
 def test_detect_pickle_loads():
     findings = analyze_added_lines(
@@ -325,3 +335,35 @@ def test_deserialization_preserves_github_line_number():
     assert len(findings) == 1
     assert findings[0]["rule_id"] == "SEC005"
     assert findings[0]["line_number"] == 85
+
+
+# SEC006: Potential SSRF detection tests.
+
+def test_detect_potential_ssrf():
+    """Detect HTTP requests using a potentially untrusted URL."""
+    findings = analyze_added_lines(
+        "app.py",
+        ["requests.get(user_url)"],
+    )
+
+    assert any(f["rule_id"] == "SEC006" for f in findings)
+
+
+def test_detect_httpx_potential_ssrf():
+    """Detect potentially unsafe httpx requests."""
+    findings = analyze_added_lines(
+        "app.py",
+        ["httpx.get(user_url)"],
+    )
+
+    assert any(f["rule_id"] == "SEC006" for f in findings)
+
+
+def test_ignore_static_public_url():
+    """Do not flag an obvious hardcoded public URL."""
+    findings = analyze_added_lines(
+        "app.py",
+        ['requests.get("https://example.com/api")'],
+    )
+
+    assert not any(f["rule_id"] == "SEC006" for f in findings)
