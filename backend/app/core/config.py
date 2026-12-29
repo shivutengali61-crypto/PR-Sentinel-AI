@@ -48,7 +48,8 @@ class Settings:
         os.getenv("AUTO_POST_GITHUB_COMMENTS"), default=False
     )
 
-    # Gemini AI integration
+    # Multi-provider AI routing & Gemini AI integration
+    LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "auto").strip().lower()
     GEMINI_API_KEY: str | None = os.getenv("GEMINI_API_KEY") or None
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
     GEMINI_API_URL: str = os.getenv(
@@ -57,6 +58,16 @@ class Settings:
     GEMINI_TIMEOUT_SECONDS: float = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "30.0"))
     GEMINI_MAX_RETRIES: int = int(os.getenv("GEMINI_MAX_RETRIES", "2"))
     AI_REVIEW_ENABLED: bool = _parse_bool(os.getenv("AI_REVIEW_ENABLED"), default=True)
+
+    # OpenAI-compatible provider (OpenAI, Ollama, vLLM, Groq, OpenRouter, etc.)
+    OPENAI_API_KEY: str | None = os.getenv("OPENAI_API_KEY") or None
+    OPENAI_API_BASE_URL: str = os.getenv("OPENAI_API_BASE_URL", "https://api.openai.com/v1")
+    OPENAI_MODEL: str = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    OPENAI_TIMEOUT_SECONDS: float = float(os.getenv("OPENAI_TIMEOUT_SECONDS", "30.0"))
+
+    # Async webhook job queue controls
+    WEBHOOK_AUTO_ENQUEUE: bool = _parse_bool(os.getenv("WEBHOOK_AUTO_ENQUEUE"), default=True)
+    JOB_MAX_ATTEMPTS: int = int(os.getenv("JOB_MAX_ATTEMPTS", "3"))
 
     # Database (PostgreSQL primary; SQLite fallback for local dev/testing)
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./pr_sentinel.db")
@@ -84,6 +95,19 @@ class Settings:
     def is_jwt_secret_ephemeral(self) -> bool:
         return not os.getenv("JWT_SECRET_KEY")
 
+    def active_llm_provider(self) -> str:
+        """Resolve the currently selected LLM provider name without exposing secrets."""
+        mode = self.LLM_PROVIDER
+        if mode == "openai_compatible":
+            return "openai_compatible"
+        if mode == "gemini":
+            return "gemini"
+        if self.GEMINI_API_KEY:
+            return "gemini"
+        if self.OPENAI_API_KEY:
+            return "openai_compatible"
+        return "gemini"
+
     def public_status(self) -> dict[str, object]:
         """Return safe non-secret configuration status for API/UI diagnostics."""
         return {
@@ -92,10 +116,16 @@ class Settings:
             "environment": self.APP_ENV,
             "github_token_configured": bool(self.GITHUB_TOKEN),
             "github_webhook_secret_configured": bool(self.GITHUB_WEBHOOK_SECRET),
+            "llm_provider": self.LLM_PROVIDER,
+            "active_llm_provider": self.active_llm_provider(),
             "gemini_configured": bool(self.GEMINI_API_KEY),
             "gemini_model": self.GEMINI_MODEL,
+            "openai_compatible_configured": bool(self.OPENAI_API_KEY),
+            "openai_model": self.OPENAI_MODEL,
+            "openai_base_url": self.OPENAI_API_BASE_URL,
             "ai_review_enabled": self.AI_REVIEW_ENABLED,
             "auto_post_github_comments": self.AUTO_POST_GITHUB_COMMENTS,
+            "webhook_auto_enqueue": self.WEBHOOK_AUTO_ENQUEUE,
             "database_dialect": self.DATABASE_URL.split(":", 1)[0].split("+", 1)[0],
             "rate_limit_enabled": self.RATE_LIMIT_ENABLED,
             "cors_origins": self.CORS_ORIGINS,

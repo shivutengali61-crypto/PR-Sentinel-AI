@@ -156,6 +156,79 @@ export default function DashboardPage() {
               </div>
             </div>
 
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="card p-4">
+                <div className="text-[11px] text-ink-muted">False-Positive Rate</div>
+                <div className="mt-1 font-mono text-xl font-semibold text-ink">
+                  {analytics?.totals.false_positive_rate ?? 0}%
+                </div>
+              </div>
+              <div className="card p-4">
+                <div className="text-[11px] text-ink-muted">Avg Review Latency</div>
+                <div className="mt-1 font-mono text-xl font-semibold text-cyan">
+                  {Math.round(analytics?.totals.avg_review_duration_ms ?? 0)} ms
+                </div>
+              </div>
+              <div className="card p-4">
+                <div className="text-[11px] text-ink-muted">Prompt-Injection Alerts</div>
+                <div className="mt-1 font-mono text-xl font-semibold text-amber-400">
+                  {analytics?.totals.prompt_injection_events ?? 0}
+                </div>
+              </div>
+              <div className="card p-4">
+                <div className="text-[11px] text-ink-muted">Estimated AI Cost</div>
+                <div className="mt-1 font-mono text-xl font-semibold text-emerald-400">
+                  ${(analytics?.totals.total_ai_cost_usd ?? 0).toFixed(4)}
+                </div>
+                <div className="mt-0.5 text-[10px] font-mono text-ink-muted">
+                  {(analytics?.totals.total_ai_tokens ?? 0).toLocaleString()} tokens
+                </div>
+              </div>
+            </div>
+
+            {(analytics?.fix_first_priority?.length ?? 0) > 0 && (
+              <div className="card overflow-hidden">
+                <div className="flex items-center justify-between border-b border-borderline px-6 py-4">
+                  <h2 className="text-sm font-semibold text-ink">
+                    Fix-First Priority Queue
+                  </h2>
+                  <Link href="/findings" className="text-xs text-accent hover:underline">
+                    Explore all findings
+                  </Link>
+                </div>
+                <div className="divide-y divide-borderline">
+                  {analytics?.fix_first_priority?.map((item) => (
+                    <Link
+                      key={item.id}
+                      href={`/findings/${item.id}`}
+                      className="flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 hover:bg-surface-elevated transition-colors"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <SeverityBadge severity={item.severity} />
+                          <span className="font-mono text-xs text-cyan">
+                            {item.rule_id}
+                          </span>
+                          <span className="truncate text-sm font-medium text-ink">
+                            {item.title}
+                          </span>
+                        </div>
+                        <div className="font-mono text-[11px] text-ink-muted">
+                          {item.repository} · {item.filename}:{item.line_number}
+                        </div>
+                      </div>
+                      <div className="font-mono text-sm font-semibold text-ink">
+                        {item.risk_score.toFixed(1)}
+                        <span className="ml-1 text-[10px] font-normal text-ink-muted">
+                          /10
+                        </span>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="card overflow-hidden">
               <div className="flex items-center justify-between border-b border-borderline px-6 py-4">
                 <h2 className="text-sm font-semibold text-ink">Recent Reviews</h2>

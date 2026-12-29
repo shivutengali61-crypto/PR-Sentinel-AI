@@ -78,7 +78,24 @@ class RepositoryCreateRequest(BaseModel):
 
 class FindingStatusUpdateRequest(BaseModel):
     status: Literal["open", "acknowledged", "resolved", "false_positive"]
+    feedback_note: str | None = Field(default=None, max_length=1000)
 
 
 class RuleToggleRequest(BaseModel):
     enabled: bool
+
+
+class RepositoryPolicyUpdateRequest(BaseModel):
+    max_critical: int | None = Field(default=None, ge=0, le=100)
+    max_high: int | None = Field(default=None, ge=0, le=100)
+    min_security_score: int | None = Field(default=None, ge=0, le=100)
+    flag_prompt_injection: bool | None = None
+    require_tests_for_sensitive_changes: bool | None = None
+    auto_review: bool | None = None
+
+
+class ReviewPublishRequest(BaseModel):
+    confirm_advisory_comment: bool = Field(
+        default=False,
+        description="Explicit human confirmation to publish an advisory COMMENT review (never approves/merges).",
+    )

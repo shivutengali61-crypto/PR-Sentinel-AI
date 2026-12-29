@@ -67,7 +67,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        <div className="border-t border-borderline p-3">
+        <div className="border-t border-borderline p-3 space-y-2.5">
+          <div className="flex items-center gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-2.5 py-2 text-[11px] text-emerald-300/90">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-accent" />
+            <span>Advisory mode · Human approval required</span>
+          </div>
           {user ? (
             <div className="space-y-2 rounded-lg bg-canvas/60 p-3">
               <div className="flex items-center gap-2.5">
@@ -100,22 +104,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between border-b border-borderline bg-surface px-4 py-3 lg:hidden">
-          <Link href="/" className="flex items-center gap-2">
+        <header className="flex items-center justify-between gap-3 border-b border-borderline bg-surface px-4 py-3 lg:hidden">
+          <Link href="/" className="flex shrink-0 items-center gap-2">
             <ShieldCheck className="h-5 w-5 text-accent" />
             <span className="text-sm font-semibold">PR Sentinel AI</span>
           </Link>
           <div className="flex items-center gap-3 overflow-x-auto text-xs">
-            <Link href="/dashboard" className="text-ink-muted hover:text-ink">
+            <Link href="/dashboard" className="whitespace-nowrap text-ink-muted hover:text-ink">
               Dashboard
             </Link>
-            <Link href="/reviews" className="text-ink-muted hover:text-ink">
+            <Link href="/repositories" className="whitespace-nowrap text-ink-muted hover:text-ink">
+              Repos
+            </Link>
+            <Link href="/reviews" className="whitespace-nowrap text-ink-muted hover:text-ink">
               Reviews
             </Link>
-            <Link href="/findings" className="text-ink-muted hover:text-ink">
+            <Link href="/findings" className="whitespace-nowrap text-ink-muted hover:text-ink">
               Findings
             </Link>
-            <Link href="/settings" className="text-ink-muted hover:text-ink">
+            <Link href="/analytics" className="whitespace-nowrap text-ink-muted hover:text-ink">
+              Analytics
+            </Link>
+            <Link href="/settings" className="whitespace-nowrap text-ink-muted hover:text-ink">
               Settings
             </Link>
           </div>

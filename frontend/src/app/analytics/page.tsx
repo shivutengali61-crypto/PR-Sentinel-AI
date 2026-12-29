@@ -53,15 +53,17 @@ export default function AnalyticsPage() {
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load analytics."));
   }, []);
 
+  const maxTrend = Math.max(1, ...(data?.trend.map((t) => Math.max(t.reviews, t.findings)) ?? [1]));
+
   return (
     <AppShell>
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-ink">
-            Security Analytics
+            Security & Review Analytics
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Aggregated trends, rule hotspots, CWE frequency, and repository posture.
+            Quality trends, false-positive rate, review latency, AI cost tracking, rule hotspots, and async queue health.
           </p>
         </div>
 
@@ -75,32 +77,87 @@ export default function AnalyticsPage() {
           <div className="card h-56 animate-pulse" />
         ) : (
           <>
-            <div className="grid gap-4 sm:grid-cols-4">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="card p-5">
                 <div className="text-xs text-ink-muted">Total Findings</div>
                 <div className="mt-2 font-mono text-2xl font-semibold text-ink">
                   {data.totals.findings}
                 </div>
-              </div>
-              <div className="card p-5">
-                <div className="text-xs text-ink-muted">Resolved</div>
-                <div className="mt-2 font-mono text-2xl font-semibold text-emerald-400">
-                  {data.totals.resolved_findings}
+                <div className="mt-1 text-[11px] text-emerald-400">
+                  {data.totals.resolved_findings} resolved
                 </div>
               </div>
               <div className="card p-5">
-                <div className="text-xs text-ink-muted">Active Rules</div>
+                <div className="text-xs text-ink-muted">False-Positive Rate</div>
+                <div className="mt-2 font-mono text-2xl font-semibold text-amber-400">
+                  {data.totals.false_positive_rate ?? 0}%
+                </div>
+                <div className="mt-1 text-[11px] text-ink-muted">
+                  {data.totals.false_positive_findings ?? 0} marked FP
+                </div>
+              </div>
+              <div className="card p-5">
+                <div className="text-xs text-ink-muted">Avg Review Latency</div>
                 <div className="mt-2 font-mono text-2xl font-semibold text-cyan">
-                  {data.totals.rules_active}
+                  {Math.round(data.totals.avg_review_duration_ms ?? 0)} ms
+                </div>
+                <div className="mt-1 text-[11px] text-ink-muted">
+                  {data.totals.prompt_injection_events ?? 0} injection alert(s)
                 </div>
               </div>
               <div className="card p-5">
-                <div className="text-xs text-ink-muted">Avg Security Score</div>
-                <div className="mt-2 font-mono text-2xl font-semibold text-ink">
-                  {data.totals.avg_security_score}
+                <div className="text-xs text-ink-muted">AI Token & Cost Usage</div>
+                <div className="mt-2 font-mono text-2xl font-semibold text-emerald-400">
+                  ${(data.totals.total_ai_cost_usd ?? 0).toFixed(4)}
+                </div>
+                <div className="mt-1 text-[11px] font-mono text-ink-muted">
+                  {(data.totals.total_ai_tokens ?? 0).toLocaleString()} tokens
                 </div>
               </div>
             </div>
+
+            {data.trend.length > 0 && (
+              <div className="card p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-ink">
+                    Review & Finding Volume Trend
+                  </h2>
+                  <div className="flex items-center gap-4 text-[11px] text-ink-muted">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-sm bg-accent" /> Reviews
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-sm bg-rose-500" /> Findings
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-end gap-3 overflow-x-auto pb-2 pt-4">
+                  {data.trend.map((point) => (
+                    <div key={point.date} className="flex min-w-[60px] flex-col items-center gap-2">
+                      <div className="flex h-28 items-end gap-1">
+                        <div
+                          className="w-4 rounded-t bg-accent/85"
+                          style={{
+                            height: `${Math.max(6, Math.round((point.reviews / maxTrend) * 100))}%`,
+                          }}
+                          title={`${point.reviews} reviews`}
+                        />
+                        <div
+                          className="w-4 rounded-t bg-rose-500/85"
+                          style={{
+                            height: `${point.findings > 0 ? Math.max(6, Math.round((point.findings / maxTrend) * 100)) : 2}%`,
+                          }}
+                          title={`${point.findings} findings`}
+                        />
+                      </div>
+                      <span className="font-mono text-[10px] text-ink-muted">
+                        {point.date.slice(5)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="grid gap-6 lg:grid-cols-2">
               <HorizontalBarList
@@ -122,12 +179,12 @@ export default function AnalyticsPage() {
                 colorClass="bg-cyan"
               />
               <HorizontalBarList
-                title="Finding Triage Status"
-                items={Object.entries(data.status_distribution).map(([label, value]) => ({
+                title="Webhook Async Job Queue"
+                items={Object.entries(data.queue_summary ?? {}).map(([label, value]) => ({
                   label,
                   value,
                 }))}
-                colorClass="bg-amber-500"
+                colorClass="bg-indigo-400"
               />
             </div>
 
@@ -158,8 +215,8 @@ export default function AnalyticsPage() {
                           <td className="py-2.5 font-mono text-xs text-ink-muted">
                             {repo.reviews}
                           </td>
-                          <td className="py-2.5 text-right font-mono text-xs font-semibold text-ink">
-                            {repo.avg_security_score} / 100
+                          <td className="py-2.5 text-right font-mono text-xs font-semibold text-emerald-400">
+                            {repo.avg_security_score}
                           </td>
                         </tr>
                       ))}

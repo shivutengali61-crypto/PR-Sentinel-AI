@@ -55,16 +55,53 @@ export default function FindingsPage() {
     }
   }
 
+  function handleExportJson() {
+    const payload = findings.map((f) => ({
+      title: f.title,
+      severity: f.severity.toLowerCase(),
+      category: f.category.toLowerCase(),
+      file: f.filename,
+      line: f.line_number,
+      confidence: Number(f.confidence_score.toFixed(2)),
+      evidence: f.evidence || f.code,
+      explanation: f.message,
+      suggested_fix: f.recommendation,
+      suggested_test: f.suggested_test || "",
+      rule_id: f.rule_id,
+      status: f.status,
+    }));
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "pr-sentinel-findings.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <AppShell>
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-ink">
-            Security Findings
-          </h1>
-          <p className="mt-1 text-sm text-ink-muted">
-            Prioritized vulnerabilities and quality issues across all reviews ({total} total).
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight text-ink">
+              Security Findings
+            </h1>
+            <p className="mt-1 text-sm text-ink-muted">
+              Prioritized vulnerabilities and quality issues across all reviews ({total} total).
+            </p>
+          </div>
+          {findings.length > 0 && (
+            <button
+              type="button"
+              onClick={handleExportJson}
+              className="btn-secondary text-xs"
+            >
+              Export Standard JSON
+            </button>
+          )}
         </div>
 
         <div className="card grid gap-3 p-4 sm:grid-cols-4">

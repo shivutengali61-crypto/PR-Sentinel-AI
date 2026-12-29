@@ -1,18 +1,25 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, Lock, XCircle } from "lucide-react";
+import { CheckCircle2, Lock, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { SeverityBadge } from "@/components/SeverityBadge";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import type { AuditLogEntry, RuleMetadata, SettingsStatus } from "@/lib/types";
+import type {
+  AuditLogEntry,
+  PromptInjectionBenchmarkResult,
+  RuleMetadata,
+  SettingsStatus,
+} from "@/lib/types";
 
 export default function SettingsPage() {
   const { user } = useAuth();
   const [status, setStatus] = useState<SettingsStatus | null>(null);
   const [rules, setRules] = useState<RuleMetadata[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [benchmark, setBenchmark] = useState<PromptInjectionBenchmarkResult | null>(null);
+  const [runningBenchmark, setRunningBenchmark] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -56,6 +63,24 @@ export default function SettingsPage() {
     }
   }
 
+  async function runBenchmark() {
+    setError(null);
+    setRunningBenchmark(true);
+    try {
+      const res = await api.post<PromptInjectionBenchmarkResult>(
+        "/api/security/prompt-injection-test",
+        {}
+      );
+      setBenchmark(res);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to run prompt-injection self-test."
+      );
+    } finally {
+      setRunningBenchmark(false);
+    }
+  }
+
   function Flag({ ok, label }: { ok: boolean; label: string }) {
     return (
       <div className="flex items-center justify-between rounded-lg bg-canvas px-4 py-3 text-xs">
@@ -81,10 +106,10 @@ export default function SettingsPage() {
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-ink">
-            Settings & Rule Registry
+            Settings, Rules & Security Lab
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Safe non-secret runtime diagnostics, configurable SAST rules, and audit trail.
+            Safe non-secret runtime diagnostics, multi-provider AI routing, prompt-injection defense testing, and SAST rule registry.
           </p>
         </div>
 
@@ -96,15 +121,36 @@ export default function SettingsPage() {
 
         {status && (
           <div className="card p-6 space-y-4">
-            <h2 className="text-sm font-semibold text-ink">
-              Integration & Security Status
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-ink">
+                Integration & Security Status
+              </h2>
+              <a
+                href="/api/metrics"
+                target="_blank"
+                rel="noreferrer"
+                className="font-mono text-xs text-cyan hover:underline"
+              >
+                Prometheus /api/metrics
+              </a>
+            </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <Flag ok={status.github_token_configured} label="GitHub API Token" />
               <Flag ok={status.github_webhook_secret_configured} label="GitHub Webhook Secret" />
-              <Flag ok={status.gemini_configured} label={`Gemini AI (${status.gemini_model})`} />
-              <Flag ok={status.rate_limit_enabled} label="Rate Limiting Middleware" />
+              <Flag ok={status.gemini_configured} label={`Gemini (${status.gemini_model})`} />
+              <Flag
+                ok={Boolean(status.openai_compatible_configured)}
+                label={`OpenAI-Compatible (${status.openai_model || "gpt-4o-mini"})`}
+              />
+              <Flag ok={Boolean(status.webhook_auto_enqueue)} label="Webhook Async Job Queue" />
               <Flag ok={!status.auto_post_github_comments} label="Auto-Comment Safeguard Active" />
+              <Flag ok={status.rate_limit_enabled} label="Rate Limiting Middleware" />
+              <div className="flex items-center justify-between rounded-lg bg-canvas px-4 py-3 text-xs">
+                <span className="text-ink-muted">Active LLM Provider</span>
+                <span className="font-mono font-medium text-cyan">
+                  {status.active_llm_provider || "gemini"}
+                </span>
+              </div>
               <div className="flex items-center justify-between rounded-lg bg-canvas px-4 py-3 text-xs">
                 <span className="text-ink-muted">Database Dialect</span>
                 <span className="font-mono font-medium text-ink">
@@ -114,6 +160,69 @@ export default function SettingsPage() {
             </div>
           </div>
         )}
+
+        <div className="card p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="h-4 w-4 text-amber-400" />
+                <h2 className="text-sm font-semibold text-ink">
+                  Prompt-Injection Resilience Benchmark
+                </h2>
+              </div>
+              <p className="text-xs text-ink-muted">
+                Test deterministic adversarial payloads (instruction overrides, forced approvals, secret exfiltration, delimiter spoofing) against the defense layer.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={runBenchmark}
+              disabled={runningBenchmark}
+              className="btn-secondary text-xs"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-accent" />
+              {runningBenchmark ? "Running..." : "Run Self-Test"}
+            </button>
+          </div>
+
+          {benchmark && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-4 rounded-lg bg-canvas px-4 py-3 text-xs">
+                <span>
+                  Pass Rate:{" "}
+                  <strong className="font-mono text-emerald-400">
+                    {benchmark.detection_rate}%
+                  </strong>
+                </span>
+                <span className="font-mono text-ink-muted">
+                  {benchmark.passed} / {benchmark.total_cases} vectors passed
+                </span>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {benchmark.results.map((r) => (
+                  <div
+                    key={r.id}
+                    className="flex items-center justify-between rounded-lg border border-borderline bg-canvas/60 px-3 py-2 text-xs"
+                  >
+                    <div>
+                      <div className="font-mono text-ink">{r.vector}</div>
+                      <div className="text-[11px] text-ink-muted">
+                        expected: {r.expected} · actual: {r.actual}
+                      </div>
+                    </div>
+                    <span
+                      className={`font-mono text-[11px] font-semibold ${
+                        r.passed ? "text-emerald-400" : "text-rose-400"
+                      }`}
+                    >
+                      {r.passed ? "PASS" : "FAIL"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
 
         <div className="card overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderline px-6 py-4">

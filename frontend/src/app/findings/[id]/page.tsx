@@ -157,21 +157,45 @@ export default function FindingDetailPage() {
               )}
             </div>
 
-            <div className="card p-6 space-y-2">
-              <h2 className="text-sm font-semibold text-emerald-300">
-                Remediation Guidance
-              </h2>
-              <p className="text-sm leading-relaxed text-ink-muted">
-                {finding.recommendation}
-              </p>
-              {finding.review_id && (
-                <div className="pt-2">
+            <div className="card p-6 space-y-4">
+              <div className="space-y-2">
+                <h2 className="text-sm font-semibold text-emerald-300">
+                  Remediation Guidance
+                </h2>
+                <p className="text-sm leading-relaxed text-ink-muted">
+                  {finding.recommendation}
+                </p>
+              </div>
+              {finding.suggested_test && (
+                <div className="rounded-lg border border-cyan/25 bg-cyan/5 p-4 space-y-1">
+                  <div className="text-xs font-semibold text-cyan">
+                    Recommended Regression Test
+                  </div>
+                  <p className="text-xs leading-relaxed text-ink-muted">
+                    {finding.suggested_test}
+                  </p>
+                </div>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs">
+                <span className="text-ink-muted">
+                  Diff line status:{" "}
+                  <span className={finding.diff_position_valid ? "text-emerald-300" : "text-ink-muted"}>
+                    {finding.diff_position_valid ? "Valid inline diff target" : "Summary-only"}
+                  </span>
+                </span>
+                {finding.review_id && (
                   <Link
                     href={`/reviews/${finding.review_id}`}
-                    className="text-xs font-medium text-accent hover:underline"
+                    className="font-medium text-accent hover:underline"
                   >
                     Open parent review #{finding.review_id}
                   </Link>
+                )}
+              </div>
+              {finding.feedback_note && (
+                <div className="rounded-lg border border-borderline bg-canvas px-4 py-3 text-xs text-ink-muted">
+                  <span className="font-semibold text-ink">Reviewer feedback:</span>{" "}
+                  {finding.feedback_note}
                 </div>
               )}
             </div>

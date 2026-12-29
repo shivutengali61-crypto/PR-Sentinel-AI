@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from backend.app.core.config import settings
-from backend.app.services.ai_review_service import ai_review_provider
+from backend.app.services.ai_review_service import (
+    ai_review_provider,
+    detect_prompt_injection,
+)
 from backend.app.services.ast_analyzer import analyze_files_ast
 from backend.app.services.diff_analyzer import analyze_files
 from backend.app.services.github_service import GitHubAPIError, github_service
+from backend.app.services.policy_engine import evaluate_security_policy
+from backend.app.services.publisher_service import (
+    build_suggested_test,
+    extract_valid_diff_lines,
+    validate_finding_position,
+)
 from backend.app.services.rule_engine import analyze_changed_files
 from backend.app.services.rule_registry import (
     deduplicate_findings,
@@ -16,6 +26,35 @@ from backend.app.services.rule_registry import (
     summarize_findings,
 )
 from backend.app.services.taint_analyzer import analyze_files_taint
+
+
+def _enrich_findings(
+    findings: list[dict[str, Any]],
+    diff_files: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Attach recommended test scenarios and diff-line validity flags to findings."""
+    valid_map = extract_valid_diff_lines(diff_files)
+    enriched: list[dict[str, Any]] = []
+    for item in findings:
+        copy = dict(item)
+        copy.setdefault(
+            "suggested_test",
+            build_suggested_test(
+                rule_id=str(copy.get("rule_id") or ""),
+                category=str(copy.get("category") or "security"),
+                filename=str(copy.get("filename") or ""),
+            ),
+        )
+        if valid_map:
+            copy["diff_position_valid"] = validate_finding_position(
+                str(copy.get("filename") or ""),
+                int(copy.get("line_number") or 1),
+                valid_map,
+            )
+        else:
+            copy.setdefault("diff_position_valid", True)
+        enriched.append(copy)
+    return enriched
 
 
 def compute_security_score(combined_summary: dict[str, Any]) -> int:
@@ -35,8 +74,10 @@ async def analyze_source_code(
     filename: str,
     source_code: str,
     include_ai: bool = False,
+    policy_overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Run SAST rules, Python AST, taint analysis, and optional AI review on a direct snippet."""
+    """Run SAST rules, Python AST, taint analysis, prompt-injection scan, and optional AI review on a direct snippet."""
+    started = time.perf_counter()
     lines = source_code.splitlines()
     added_line_details = [
         {"line_number": idx, "content": line}
@@ -56,17 +97,22 @@ async def analyze_source_code(
     ast_analysis = analyze_files_ast(analyzed_files)
     taint_analysis = analyze_files_taint(analyzed_files)
 
-    merged = prioritize_findings(
-        deduplicate_findings(
-            rule_analysis["findings"]
-            + ast_analysis["findings"]
-            + taint_analysis["findings"]
-        )
+    merged = _enrich_findings(
+        prioritize_findings(
+            deduplicate_findings(
+                rule_analysis["findings"]
+                + ast_analysis["findings"]
+                + taint_analysis["findings"]
+            )
+        ),
+        diff_files=analyzed_files,
     )
     combined_analysis = summarize_findings(
         merged,
         suppressed_count=rule_analysis.get("suppressed_count", 0),
     )
+
+    static_indicators = detect_prompt_injection(source_code)
 
     if include_ai:
         ai_review = await ai_review_provider.review_pull_request(
@@ -76,25 +122,46 @@ async def analyze_source_code(
             files=[{"filename": filename, "status": "added", "source_code": source_code}],
             static_findings=merged,
         )
+        all_indicators = sorted(
+            set(static_indicators) | set(ai_review.get("prompt_injection_indicators") or [])
+        )
+        ai_review["prompt_injection_detected"] = bool(all_indicators)
+        ai_review["prompt_injection_indicators"] = all_indicators
     else:
         ai_review = {
             "status": "skipped",
-            "provider": "gemini",
-            "model": settings.GEMINI_MODEL,
-            "available": bool(settings.GEMINI_API_KEY),
+            "provider": settings.active_llm_provider(),
+            "model": settings.OPENAI_MODEL
+            if settings.active_llm_provider() == "openai_compatible"
+            else settings.GEMINI_MODEL,
+            "available": bool(settings.GEMINI_API_KEY or settings.OPENAI_API_KEY),
             "message": "AI review was not requested for this scan.",
-            "prompt_injection_detected": False,
-            "prompt_injection_indicators": [],
+            "prompt_injection_detected": bool(static_indicators),
+            "prompt_injection_indicators": static_indicators,
+            "tokens_input": 0,
+            "tokens_output": 0,
+            "estimated_cost_usd": 0.0,
             "recommendations": [],
             "missing_tests": [],
             "maintainability_notes": [],
             "security_highlights": [],
         }
 
+    score = compute_security_score(combined_analysis)
+    policy_result = evaluate_security_policy(
+        security_score=score,
+        findings=merged,
+        prompt_injection_detected=bool(ai_review.get("prompt_injection_detected")),
+        policy_overrides=policy_overrides,
+    )
+    duration_ms = int((time.perf_counter() - started) * 1000)
+
     return {
         "filename": filename,
         "lines_scanned": len(lines),
-        "security_score": compute_security_score(combined_analysis),
+        "security_score": score,
+        "duration_ms": duration_ms,
+        "policy": policy_result,
         "rule_analysis": rule_analysis,
         "ast_analysis": ast_analysis,
         "taint_analysis": taint_analysis,
@@ -109,8 +176,10 @@ async def review_pull_request(
     pull_number: int,
     *,
     include_ai: bool = False,
+    policy_overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Fetch pull request details and analyze changed files with multi-stage engines."""
+    started = time.perf_counter()
     try:
         # Step 1: Fetch pull request metadata.
         pull_request = await github_service.get_pull_request(
@@ -136,19 +205,32 @@ async def review_pull_request(
         ast_analysis = analyze_files_ast(diff_analysis["files"])
         taint_analysis = analyze_files_taint(diff_analysis["files"])
 
-        merged_findings = prioritize_findings(
-            deduplicate_findings(
-                rule_analysis["findings"]
-                + ast_analysis["findings"]
-                + taint_analysis["findings"]
-            )
+        merged_findings = _enrich_findings(
+            prioritize_findings(
+                deduplicate_findings(
+                    rule_analysis["findings"]
+                    + ast_analysis["findings"]
+                    + taint_analysis["findings"]
+                )
+            ),
+            diff_files=diff_analysis["files"],
         )
         combined_analysis = summarize_findings(
             merged_findings,
             suppressed_count=rule_analysis.get("suppressed_count", 0),
         )
 
-        # Step 6: Optional Gemini AI review (graceful fallback if unavailable).
+        # Detect prompt-injection patterns in PR title/body/patches even when AI is skipped
+        raw_pr_text = "\n".join(
+            [
+                str(pull_request.get("title") or ""),
+                str(pull_request.get("body") or ""),
+                *(str(f.get("patch") or "") for f in changed_files),
+            ]
+        )
+        static_indicators = detect_prompt_injection(raw_pr_text)
+
+        # Step 6: Optional multi-provider AI review (graceful fallback if unavailable).
         if include_ai:
             ai_review = await ai_review_provider.review_pull_request(
                 repository=f"{owner}/{repo}",
@@ -157,20 +239,39 @@ async def review_pull_request(
                 files=changed_files,
                 static_findings=merged_findings,
             )
+            all_indicators = sorted(
+                set(static_indicators) | set(ai_review.get("prompt_injection_indicators") or [])
+            )
+            ai_review["prompt_injection_detected"] = bool(all_indicators)
+            ai_review["prompt_injection_indicators"] = all_indicators
         else:
             ai_review = {
                 "status": "skipped",
-                "provider": "gemini",
-                "model": settings.GEMINI_MODEL,
-                "available": bool(settings.GEMINI_API_KEY),
-                "message": "AI review was not requested. Enable include_ai=true to run Gemini analysis.",
-                "prompt_injection_detected": False,
-                "prompt_injection_indicators": [],
+                "provider": settings.active_llm_provider(),
+                "model": settings.OPENAI_MODEL
+                if settings.active_llm_provider() == "openai_compatible"
+                else settings.GEMINI_MODEL,
+                "available": bool(settings.GEMINI_API_KEY or settings.OPENAI_API_KEY),
+                "message": "AI review was not requested. Enable include_ai=true to run AI analysis.",
+                "prompt_injection_detected": bool(static_indicators),
+                "prompt_injection_indicators": static_indicators,
+                "tokens_input": 0,
+                "tokens_output": 0,
+                "estimated_cost_usd": 0.0,
                 "recommendations": [],
                 "missing_tests": [],
                 "maintainability_notes": [],
                 "security_highlights": [],
             }
+
+        score = compute_security_score(combined_analysis)
+        policy_result = evaluate_security_policy(
+            security_score=score,
+            findings=merged_findings,
+            prompt_injection_detected=bool(ai_review.get("prompt_injection_detected")),
+            policy_overrides=policy_overrides,
+        )
+        duration_ms = int((time.perf_counter() - started) * 1000)
 
         # Step 7: Prepare the structured response (100% backward-compatible with v1).
         return {
@@ -178,7 +279,9 @@ async def review_pull_request(
             "repository": f"{owner}/{repo}",
             "pull_number": pull_number,
             "status": "fetched",
-            "security_score": compute_security_score(combined_analysis),
+            "security_score": score,
+            "duration_ms": duration_ms,
+            "policy": policy_result,
             "pull_request": {
                 "title": pull_request.get("title"),
                 "state": pull_request.get("state"),

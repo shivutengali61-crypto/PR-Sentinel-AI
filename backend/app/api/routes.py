@@ -18,7 +18,8 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
+from fastapi.responses import PlainTextResponse
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
@@ -27,6 +28,8 @@ from backend.app.api.schemas import (
     FindingStatusUpdateRequest,
     PullRequestReviewRequest,
     RepositoryCreateRequest,
+    RepositoryPolicyUpdateRequest,
+    ReviewPublishRequest,
     RuleToggleRequest,
     UserLoginRequest,
     UserRegisterRequest,
@@ -39,21 +42,34 @@ from backend.app.core.security import (
     hash_password,
     verify_password,
 )
-from backend.app.db.database import check_db_health, get_db
+from backend.app.db.database import SessionLocal, check_db_health, get_db
 from backend.app.db.models import (
     AIRecommendationRecord,
     AuditLog,
     Finding,
     Repository,
     Review,
+    ReviewJob,
     User,
     WebhookEvent,
 )
 from backend.app.db.repository import log_audit_event, persist_review_result
+from backend.app.services.ai_review_service import run_prompt_injection_self_test
 from backend.app.services.github_service import (
     GitHubAPIError,
     github_service,
     verify_github_webhook_signature,
+)
+from backend.app.services.job_queue import (
+    enqueue_webhook_review_job,
+    execute_review_job,
+    serialize_job,
+)
+from backend.app.services.policy_engine import DEFAULT_SECURITY_POLICY, merge_policy
+from backend.app.services.publisher_service import (
+    build_github_review_payload,
+    build_suggested_test,
+    to_standard_finding_schema,
 )
 from backend.app.services.review_service import analyze_source_code
 from backend.app.services.review_service import review_pull_request as process_review
@@ -98,6 +114,7 @@ def _serialize_repo(repo: Repository, db: Session) -> dict[str, Any]:
         "is_private": repo.is_private,
         "webhook_enabled": repo.webhook_enabled,
         "auto_review": repo.auto_review,
+        "policy": merge_policy(repo.policy_config_json),
         "review_count": int(review_count),
         "open_findings": int(open_findings),
         "avg_security_score": round(float(avg_score), 1) if avg_score is not None else None,
@@ -107,6 +124,11 @@ def _serialize_repo(repo: Repository, db: Session) -> dict[str, Any]:
 
 
 def _serialize_finding(finding: Finding, repository: str | None = None) -> dict[str, Any]:
+    suggested_test = finding.suggested_test or build_suggested_test(
+        rule_id=finding.rule_id,
+        category=finding.category,
+        filename=finding.filename,
+    )
     return {
         "id": finding.id,
         "review_id": finding.review_id,
@@ -117,8 +139,10 @@ def _serialize_finding(finding: Finding, repository: str | None = None) -> dict[
         "title": finding.title,
         "message": finding.message,
         "recommendation": finding.recommendation,
+        "suggested_test": suggested_test,
         "filename": finding.filename,
         "line_number": finding.line_number,
+        "diff_position_valid": bool(finding.diff_position_valid),
         "code": finding.code,
         "evidence": finding.evidence,
         "cwe_id": finding.cwe_id,
@@ -132,6 +156,7 @@ def _serialize_finding(finding: Finding, repository: str | None = None) -> dict[
         "is_test_file": finding.is_test_file,
         "taint_flow": finding.taint_flow_json,
         "status": finding.status,
+        "feedback_note": finding.feedback_note,
         "created_at": finding.created_at.isoformat() if finding.created_at else None,
     }
 
@@ -164,10 +189,18 @@ def _serialize_review_summary(review: Review) -> dict[str, Any]:
         "suppressed_count": review.suppressed_count,
         "security_score": review.security_score,
         "risk_score_max": review.risk_score_max,
+        "duration_ms": int(review.duration_ms or 0),
         "ai_status": review.ai_status,
+        "ai_provider": review.ai_provider,
         "ai_model": review.ai_model,
+        "ai_tokens_input": int(review.ai_tokens_input or 0),
+        "ai_tokens_output": int(review.ai_tokens_output or 0),
+        "ai_estimated_cost_usd": float(review.ai_estimated_cost_usd or 0.0),
         "ai_risk_level": review.ai_risk_level,
         "prompt_injection_detected": review.prompt_injection_detected,
+        "prompt_injection_indicators": review.prompt_injection_indicators_json or [],
+        "policy_verdict": review.policy_verdict or "pass",
+        "policy_violations": review.policy_violations_json or [],
         "created_at": review.created_at.isoformat() if review.created_at else None,
     }
 
@@ -511,6 +544,39 @@ def delete_repository(
     return {"deleted": True, "id": repo_id}
 
 
+@router.patch("/repositories/{repo_id}/policy")
+def update_repository_policy(
+    repo_id: int,
+    payload: RepositoryPolicyUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    repo = db.query(Repository).filter(Repository.id == repo_id).first()
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found.")
+
+    current_policy = merge_policy(repo.policy_config_json)
+    updates = payload.model_dump(exclude_none=True)
+    auto_review_flag = updates.pop("auto_review", None)
+    if auto_review_flag is not None:
+        repo.auto_review = bool(auto_review_flag)
+    if updates:
+        current_policy.update(updates)
+        repo.policy_config_json = current_policy
+    db.commit()
+    db.refresh(repo)
+
+    log_audit_event(
+        db,
+        action="repository.policy_updated",
+        resource_type="repository",
+        resource_id=str(repo.id),
+        actor=current_user,
+        details={"policy": current_policy, "auto_review": repo.auto_review},
+    )
+    return _serialize_repo(repo, db)
+
+
 @router.get("/repositories/{owner}/{repo}/pulls")
 async def list_repo_pull_requests(
     owner: str,
@@ -597,14 +663,46 @@ def get_review_detail(review_id: int, db: Session = Depends(get_db)):
         .all()
     )
 
+    serialized_findings = [_serialize_finding(f, review.repository) for f in findings]
+    policy_result = {
+        "verdict": review.policy_verdict or "pass",
+        "advisory_only": True,
+        "violations": review.policy_violations_json or [],
+    }
+    draft = build_github_review_payload(
+        repository=review.repository,
+        pull_number=review.pull_number,
+        security_score=review.security_score,
+        findings=serialized_findings,
+        ai_summary=review.ai_summary,
+        prompt_injection_detected=review.prompt_injection_detected,
+        policy_result=policy_result,
+        head_sha=review.head_sha,
+    )
+
     detail = _serialize_review_summary(review)
-    detail["findings"] = [_serialize_finding(f, review.repository) for f in findings]
+    detail["findings"] = serialized_findings
+    detail["policy"] = policy_result
+    detail["review_draft"] = {
+        "event": draft["event"],
+        "body": draft["review_payload"]["body"],
+        "inline_comments_count": draft["inline_comments_count"],
+        "summary_only_count": draft["summary_only_count"],
+        "check_run_conclusion": draft["check_run_draft"]["conclusion"],
+        "advisory_only": True,
+        "human_approval_required": True,
+    }
     detail["ai_review"] = {
         "status": review.ai_status,
+        "provider": review.ai_provider,
         "model": review.ai_model,
+        "tokens_input": int(review.ai_tokens_input or 0),
+        "tokens_output": int(review.ai_tokens_output or 0),
+        "estimated_cost_usd": float(review.ai_estimated_cost_usd or 0.0),
         "summary": review.ai_summary,
         "risk_level": review.ai_risk_level,
         "prompt_injection_detected": review.prompt_injection_detected,
+        "prompt_injection_indicators": review.prompt_injection_indicators_json or [],
         "missing_tests": review.ai_missing_tests_json or [],
         "maintainability_notes": review.ai_maintainability_json or [],
         "security_highlights": review.ai_security_highlights_json or [],
@@ -625,6 +723,127 @@ def get_review_detail(review_id: int, db: Session = Depends(get_db)):
         ],
     }
     return detail
+
+
+@router.get("/reviews/{review_id}/export")
+def export_review_standard_format(review_id: int, db: Session = Depends(get_db)):
+    review = db.query(Review).filter(Review.id == review_id).first()
+    if not review:
+        raise HTTPException(status_code=404, detail="Review not found.")
+
+    findings = (
+        db.query(Finding)
+        .filter(Finding.review_id == review.id)
+        .order_by(desc(Finding.risk_score), Finding.id)
+        .all()
+    )
+    serialized_findings = [_serialize_finding(f, review.repository) for f in findings]
+    policy_result = {
+        "verdict": review.policy_verdict or "pass",
+        "advisory_only": True,
+        "violations": review.policy_violations_json or [],
+    }
+    payload = build_github_review_payload(
+        repository=review.repository,
+        pull_number=review.pull_number,
+        security_score=review.security_score,
+        findings=serialized_findings,
+        ai_summary=review.ai_summary,
+        prompt_injection_detected=review.prompt_injection_detected,
+        policy_result=policy_result,
+        head_sha=review.head_sha,
+    )
+    return {
+        "review_id": review.id,
+        "repository": review.repository,
+        "pull_number": review.pull_number,
+        "security_score": review.security_score,
+        "policy": policy_result,
+        "findings": [to_standard_finding_schema(f) for f in serialized_findings],
+        **payload,
+    }
+
+
+@router.post("/reviews/{review_id}/publish")
+async def publish_review_to_github(
+    review_id: int,
+    payload: ReviewPublishRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not payload.confirm_advisory_comment:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Explicit human confirmation (confirm_advisory_comment=true) is required to post to GitHub.",
+        )
+
+    review = db.query(Review).filter(Review.id == review_id).first()
+    if not review:
+        raise HTTPException(status_code=404, detail="Review not found.")
+    if review.review_type != "pull_request" or review.pull_number < 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only GitHub pull request reviews can be published to GitHub.",
+        )
+
+    owner, _, repo_name = review.repository.partition("/")
+    if not owner or not repo_name:
+        raise HTTPException(status_code=400, detail="Invalid repository name on review record.")
+
+    findings = (
+        db.query(Finding)
+        .filter(Finding.review_id == review.id)
+        .order_by(desc(Finding.risk_score), Finding.id)
+        .all()
+    )
+    serialized_findings = [_serialize_finding(f, review.repository) for f in findings]
+    draft = build_github_review_payload(
+        repository=review.repository,
+        pull_number=review.pull_number,
+        security_score=review.security_score,
+        findings=serialized_findings,
+        ai_summary=review.ai_summary,
+        prompt_injection_detected=review.prompt_injection_detected,
+        policy_result={
+            "verdict": review.policy_verdict or "pass",
+            "violations": review.policy_violations_json or [],
+        },
+        head_sha=review.head_sha,
+    )
+
+    try:
+        gh_res = await github_service.create_pull_request_review(
+            owner=owner,
+            repo=repo_name,
+            pull_number=review.pull_number,
+            body=draft["review_payload"]["body"],
+            comments=draft["review_payload"]["comments"],
+            commit_id=draft["review_payload"].get("commit_id"),
+            event="COMMENT",
+        )
+    except GitHubAPIError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.message) from error
+
+    log_audit_event(
+        db,
+        action="review.published_comment",
+        resource_type="review",
+        resource_id=str(review.id),
+        actor=current_user,
+        details={
+            "repository": review.repository,
+            "pull_number": review.pull_number,
+            "event": "COMMENT",
+            "inline_comments": draft["inline_comments_count"],
+        },
+    )
+    return {
+        "published": True,
+        "event": "COMMENT",
+        "advisory_only": True,
+        "inline_comments_posted": draft["inline_comments_count"],
+        "github_review_url": gh_res.get("html_url"),
+    }
 
 
 @router.delete("/reviews/{review_id}")
@@ -723,6 +942,8 @@ def update_finding_status(
         raise HTTPException(status_code=404, detail="Finding not found.")
     previous_status = finding.status
     finding.status = payload.status
+    if payload.feedback_note is not None:
+        finding.feedback_note = payload.feedback_note.strip() or None
     db.commit()
     db.refresh(finding)
     log_audit_event(
@@ -737,7 +958,7 @@ def update_finding_status(
 
 
 # ---------------------------------------------------------------------------
-# Security Analytics, Settings Status & Audit Logs
+# Security Analytics, Metrics, Settings Status & Audit Logs
 # ---------------------------------------------------------------------------
 
 
@@ -745,6 +966,7 @@ def update_finding_status(
 def get_analytics(db: Session = Depends(get_db)):
     reviews = db.query(Review).order_by(Review.created_at.asc()).all()
     findings = db.query(Finding).all()
+    jobs = db.query(ReviewJob).all()
     repo_count = db.query(func.count(Repository.id)).scalar() or 0
     ai_rec_count = db.query(func.count(AIRecommendationRecord.id)).scalar() or 0
 
@@ -771,6 +993,30 @@ def get_analytics(db: Session = Depends(get_db)):
         if reviews
         else 100.0
     )
+    avg_duration_ms = (
+        round(sum(int(r.duration_ms or 0) for r in reviews) / len(reviews), 1)
+        if reviews
+        else 0.0
+    )
+    total_ai_tokens = sum(int(r.ai_tokens_input or 0) + int(r.ai_tokens_output or 0) for r in reviews)
+    total_ai_cost_usd = round(sum(float(r.ai_estimated_cost_usd or 0.0) for r in reviews), 6)
+    prompt_injection_events = sum(1 for r in reviews if r.prompt_injection_detected)
+    false_positive_rate = (
+        round((status_counts["false_positive"] / len(findings)) * 100, 1)
+        if findings
+        else 0.0
+    )
+
+    queue_summary = {"queued": 0, "running": 0, "completed": 0, "failed": 0, "skipped": 0}
+    for j in jobs:
+        if j.status in queue_summary:
+            queue_summary[j.status] += 1
+
+    fix_first = sorted(
+        (f for f in findings if f.status == "open"),
+        key=lambda f: (float(f.risk_score or 0.0), f.created_at or datetime.min.replace(tzinfo=UTC)),
+        reverse=True,
+    )[:5]
 
     trend_by_day: dict[str, dict[str, Any]] = {}
     repo_scores: dict[str, list[int]] = {}
@@ -811,10 +1057,18 @@ def get_analytics(db: Session = Depends(get_db)):
             "findings": len(findings),
             "open_findings": status_counts["open"],
             "resolved_findings": status_counts["resolved"],
+            "false_positive_findings": status_counts["false_positive"],
+            "false_positive_rate": false_positive_rate,
             "ai_recommendations": int(ai_rec_count),
             "rules_active": len(rule_registry.list_rules(enabled_only=True)),
             "avg_security_score": avg_score,
+            "avg_review_duration_ms": avg_duration_ms,
+            "total_ai_tokens": total_ai_tokens,
+            "total_ai_cost_usd": total_ai_cost_usd,
+            "prompt_injection_events": prompt_injection_events,
         },
+        "queue_summary": queue_summary,
+        "fix_first_priority": [_serialize_finding(f) for f in fix_first],
         "severity_distribution": severity_counts,
         "status_distribution": status_counts,
         "category_distribution": dict(category_counter),
@@ -824,6 +1078,97 @@ def get_analytics(db: Session = Depends(get_db)):
         "trend": trend,
         "repository_breakdown": repo_breakdown,
     }
+
+
+@router.get("/metrics", response_class=PlainTextResponse)
+def prometheus_metrics(db: Session = Depends(get_db)):
+    """Expose lightweight Prometheus-format observability metrics."""
+    reviews_count = db.query(func.count(Review.id)).scalar() or 0
+    findings_total = db.query(func.count(Finding.id)).scalar() or 0
+    prompt_injections = (
+        db.query(func.count(Review.id)).filter(Review.prompt_injection_detected.is_(True)).scalar()
+        or 0
+    )
+    avg_dur = db.query(func.avg(Review.duration_ms)).scalar() or 0.0
+    total_tokens = (
+        db.query(func.sum(Review.ai_tokens_input + Review.ai_tokens_output)).scalar() or 0
+    )
+    total_cost = db.query(func.sum(Review.ai_estimated_cost_usd)).scalar() or 0.0
+
+    lines = [
+        "# HELP pr_sentinel_reviews_total Total pull request and snippet reviews executed.",
+        "# TYPE pr_sentinel_reviews_total counter",
+        f"pr_sentinel_reviews_total {int(reviews_count)}",
+        "# HELP pr_sentinel_findings_total Total findings persisted across all reviews.",
+        "# TYPE pr_sentinel_findings_total counter",
+        f"pr_sentinel_findings_total {int(findings_total)}",
+        "# HELP pr_sentinel_prompt_injection_detections_total Reviews where prompt-injection patterns were detected.",
+        "# TYPE pr_sentinel_prompt_injection_detections_total counter",
+        f"pr_sentinel_prompt_injection_detections_total {int(prompt_injections)}",
+        "# HELP pr_sentinel_review_duration_ms_avg Average review duration in milliseconds.",
+        "# TYPE pr_sentinel_review_duration_ms_avg gauge",
+        f"pr_sentinel_review_duration_ms_avg {float(avg_dur):.2f}",
+        "# HELP pr_sentinel_ai_tokens_total Total AI tokens consumed across reviews.",
+        "# TYPE pr_sentinel_ai_tokens_total counter",
+        f"pr_sentinel_ai_tokens_total {int(total_tokens)}",
+        "# HELP pr_sentinel_ai_cost_usd_total Estimated cumulative AI cost in USD.",
+        "# TYPE pr_sentinel_ai_cost_usd_total counter",
+        f"pr_sentinel_ai_cost_usd_total {float(total_cost):.6f}",
+    ]
+
+    for sev in ("Critical", "High", "Medium", "Low"):
+        cnt = db.query(func.count(Finding.id)).filter(Finding.severity == sev).scalar() or 0
+        lines.append(f'pr_sentinel_findings_by_severity{{severity="{sev.lower()}"}} {int(cnt)}')
+
+    for job_status in ("queued", "running", "completed", "failed", "skipped"):
+        cnt = db.query(func.count(ReviewJob.id)).filter(ReviewJob.status == job_status).scalar() or 0
+        lines.append(f'pr_sentinel_review_jobs{{status="{job_status}"}} {int(cnt)}')
+
+    return "\n".join(lines) + "\n"
+
+
+@router.get("/policies/default")
+def get_default_policy():
+    return {"advisory_only": True, "policy": DEFAULT_SECURITY_POLICY}
+
+
+@router.post("/security/prompt-injection-test")
+def run_injection_benchmark():
+    """Run deterministic adversarial prompt-injection test cases against the detector."""
+    return run_prompt_injection_self_test()
+
+
+@router.get("/jobs")
+def list_review_jobs(
+    job_status: str | None = Query(default=None, alias="status"),
+    limit: int = Query(default=25, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    query = db.query(ReviewJob)
+    if job_status:
+        query = query.filter(ReviewJob.status == job_status)
+    jobs = query.order_by(desc(ReviewJob.created_at)).limit(limit).all()
+    return {"total": len(jobs), "jobs": [serialize_job(j) for j in jobs]}
+
+
+@router.post("/jobs/{job_id}/run")
+async def run_queued_job(
+    job_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    job = await execute_review_job(db, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Review job not found.")
+    log_audit_event(
+        db,
+        action="job.triggered_manually",
+        resource_type="review_job",
+        resource_id=str(job.id),
+        actor=current_user,
+        details={"status": job.status, "review_id": job.review_id},
+    )
+    return serialize_job(job)
 
 
 @router.get("/settings/status")
@@ -857,12 +1202,24 @@ def list_audit_logs(
 
 
 # ---------------------------------------------------------------------------
-# GitHub Webhooks (HMAC verified + duplicate delivery prevention)
+# GitHub Webhooks (HMAC verified + duplicate delivery prevention + async jobs)
 # ---------------------------------------------------------------------------
 
 
+async def _run_job_in_background(job_id: int) -> None:
+    db = SessionLocal()
+    try:
+        await execute_review_job(db, job_id)
+    finally:
+        db.close()
+
+
 @router.post("/webhooks/github")
-async def github_webhook(request: Request, db: Session = Depends(get_db)):
+async def github_webhook(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     if not settings.GITHUB_WEBHOOK_SECRET:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -931,12 +1288,29 @@ async def github_webhook(request: Request, db: Session = Depends(get_db)):
     db.add(event)
     db.commit()
 
+    job = enqueue_webhook_review_job(
+        db,
+        delivery_id=delivery_id,
+        event_type=event_type,
+        action=action,
+        repository=repo_full,
+        pull_number=pull_number,
+    )
+    if job and job.status == "queued":
+        background_tasks.add_task(_run_job_in_background, job.id)
+
     log_audit_event(
         db,
         action="webhook.received",
         resource_type="webhook_event",
         resource_id=delivery_id,
-        details={"event_type": event_type, "action": action, "repository": repo_full},
+        details={
+            "event_type": event_type,
+            "action": action,
+            "repository": repo_full,
+            "job_id": job.id if job else None,
+            "job_status": job.status if job else None,
+        },
         ip_address=request.client.host if request.client else None,
     )
 
@@ -947,5 +1321,7 @@ async def github_webhook(request: Request, db: Session = Depends(get_db)):
         "action": action,
         "repository": repo_full,
         "pull_number": pull_number,
+        "job_id": job.id if job else None,
+        "job_status": job.status if job else None,
         "auto_comment_posted": False,
     }

@@ -234,5 +234,72 @@ class GitHubService:
 
         return files
 
+    async def create_pull_request_review(
+        self,
+        owner: str,
+        repo: str,
+        pull_number: int,
+        *,
+        body: str,
+        comments: list[dict[str, Any]] | None = None,
+        commit_id: str | None = None,
+        event: str = "COMMENT",
+    ) -> dict[str, Any]:
+        """Submit an advisory GitHub pull request review comment.
+
+        SAFETY INVARIANT: Only ``COMMENT`` events are permitted. PR Sentinel AI
+        never automatically approves, requests-changes as a merge gate, or merges PRs.
+        """
+        if event.upper() != "COMMENT":
+            raise GitHubAPIError(
+                400,
+                "Safety policy allows only advisory COMMENT reviews; auto-approve is forbidden.",
+            )
+        if not settings.GITHUB_TOKEN:
+            raise GitHubAPIError(
+                401,
+                "GITHUB_TOKEN must be configured to publish pull request review comments.",
+            )
+
+        url = f"{self.base_url}/repos/{owner}/{repo}/pulls/{pull_number}/reviews"
+        payload: dict[str, Any] = {
+            "event": "COMMENT",
+            "body": body,
+        }
+        if commit_id:
+            payload["commit_id"] = commit_id
+        if comments:
+            payload["comments"] = comments
+
+        try:
+            async with httpx.AsyncClient(
+                timeout=self.timeout,
+                transport=self.transport,
+            ) as client:
+                response = await client.post(
+                    url,
+                    headers=self._get_headers(),
+                    json=payload,
+                )
+            self._record_rate_limit(response)
+            response.raise_for_status()
+            data = response.json()
+            if not isinstance(data, dict):
+                raise GitHubAPIError(502, "Unexpected GitHub review publish response.")
+            return data
+        except httpx.HTTPStatusError as error:
+            self._record_rate_limit(error.response)
+            status = error.response.status_code
+            raise GitHubAPIError(
+                status,
+                f"GitHub refused review comment publish (HTTP {status}).",
+                rate_limit_remaining=self.last_rate_limit.get("remaining"),
+                rate_limit_reset=self.last_rate_limit.get("reset"),
+            ) from error
+        except httpx.TimeoutException as error:
+            raise GitHubAPIError(504, "GitHub API request timed out.") from error
+        except httpx.RequestError as error:
+            raise GitHubAPIError(503, "Unable to connect to GitHub.") from error
+
 
 github_service = GitHubService()

@@ -11,6 +11,27 @@ export interface User {
   created_at: string | null;
 }
 
+export interface RepositoryPolicy {
+  max_critical: number;
+  max_high: number;
+  min_security_score: number;
+  flag_prompt_injection: boolean;
+  require_tests_for_sensitive_changes: boolean;
+}
+
+export interface PolicyViolation {
+  rule: string;
+  level: "block_advisory" | "warn" | "info" | string;
+  message: string;
+}
+
+export interface PolicyEvaluation {
+  verdict: "pass" | "warn" | "changes_recommended" | string;
+  advisory_only: boolean;
+  policy?: RepositoryPolicy;
+  violations: PolicyViolation[];
+}
+
 export interface RepositoryItem {
   id: number;
   owner: string;
@@ -22,6 +43,7 @@ export interface RepositoryItem {
   is_private: boolean;
   webhook_enabled: boolean;
   auto_review: boolean;
+  policy?: RepositoryPolicy;
   review_count: number;
   open_findings: number;
   avg_security_score: number | null;
@@ -47,8 +69,10 @@ export interface FindingItem {
   title: string;
   message: string;
   recommendation: string;
+  suggested_test?: string | null;
   filename: string;
   line_number: number;
+  diff_position_valid?: boolean;
   code: string;
   evidence: string | null;
   cwe_id: string | null;
@@ -62,6 +86,7 @@ export interface FindingItem {
   is_test_file: boolean;
   taint_flow: TaintFlow | null;
   status: FindingStatus;
+  feedback_note?: string | null;
   created_at: string | null;
   review?: ReviewSummary;
 }
@@ -87,7 +112,11 @@ export interface AIMissingTest {
 
 export interface AIReviewSummary {
   status: string;
+  provider?: string | null;
   model: string | null;
+  tokens_input?: number;
+  tokens_output?: number;
+  estimated_cost_usd?: number;
   summary: string | null;
   risk_level: string | null;
   prompt_injection_detected: boolean;
@@ -96,6 +125,16 @@ export interface AIReviewSummary {
   maintainability_notes: string[];
   security_highlights: string[];
   recommendations: AIRecommendation[];
+}
+
+export interface ReviewDraftSummary {
+  event: string;
+  body: string;
+  inline_comments_count: number;
+  summary_only_count: number;
+  check_run_conclusion: string;
+  advisory_only: boolean;
+  human_approval_required: boolean;
 }
 
 export interface ReviewSummary {
@@ -120,16 +159,26 @@ export interface ReviewSummary {
   suppressed_count: number;
   security_score: number;
   risk_score_max: number;
+  duration_ms?: number;
   ai_status: string;
+  ai_provider?: string | null;
   ai_model: string | null;
+  ai_tokens_input?: number;
+  ai_tokens_output?: number;
+  ai_estimated_cost_usd?: number;
   ai_risk_level: string | null;
   prompt_injection_detected: boolean;
+  prompt_injection_indicators?: string[];
+  policy_verdict?: string;
+  policy_violations?: PolicyViolation[];
   created_at: string | null;
 }
 
 export interface ReviewDetail extends ReviewSummary {
   findings: FindingItem[];
   ai_review: AIReviewSummary;
+  policy?: PolicyEvaluation;
+  review_draft?: ReviewDraftSummary;
 }
 
 export interface RuleMetadata {
@@ -148,6 +197,23 @@ export interface RuleMetadata {
   enabled: boolean;
 }
 
+export interface ReviewJobItem {
+  id: number;
+  delivery_id: string | null;
+  repository: string;
+  pull_number: number;
+  action: string | null;
+  status: "queued" | "running" | "completed" | "failed" | "skipped" | string;
+  attempts: number;
+  max_attempts: number;
+  include_ai: boolean;
+  error_message: string | null;
+  review_id: number | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string | null;
+}
+
 export interface AnalyticsResponse {
   totals: {
     repositories: number;
@@ -155,10 +221,18 @@ export interface AnalyticsResponse {
     findings: number;
     open_findings: number;
     resolved_findings: number;
+    false_positive_findings?: number;
+    false_positive_rate?: number;
     ai_recommendations: number;
     rules_active: number;
     avg_security_score: number;
+    avg_review_duration_ms?: number;
+    total_ai_tokens?: number;
+    total_ai_cost_usd?: number;
+    prompt_injection_events?: number;
   };
+  queue_summary?: Record<string, number>;
+  fix_first_priority?: FindingItem[];
   severity_distribution: Record<string, number>;
   status_distribution: Record<string, number>;
   category_distribution: Record<string, number>;
@@ -184,13 +258,34 @@ export interface SettingsStatus {
   environment: string;
   github_token_configured: boolean;
   github_webhook_secret_configured: boolean;
+  llm_provider?: string;
+  active_llm_provider?: string;
   gemini_configured: boolean;
   gemini_model: string;
+  openai_compatible_configured?: boolean;
+  openai_model?: string;
+  openai_base_url?: string;
   ai_review_enabled: boolean;
   auto_post_github_comments: boolean;
+  webhook_auto_enqueue?: boolean;
   database_dialect: string;
   rate_limit_enabled: boolean;
   cors_origins: string[];
+}
+
+export interface PromptInjectionBenchmarkResult {
+  total_cases: number;
+  passed: number;
+  failed: number;
+  detection_rate: number;
+  results: Array<{
+    id: string;
+    vector: string;
+    expected: string;
+    actual: string;
+    passed: boolean;
+    indicators: string[];
+  }>;
 }
 
 export interface AuditLogEntry {

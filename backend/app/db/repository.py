@@ -69,6 +69,8 @@ def persist_review_result(
     sev_counts = combined.get("severity_counts") or {}
     ai_review = result.get("ai_review") or {}
 
+    policy = result.get("policy") or {}
+
     review = Review(
         repository_id=repo_ref.id if repo_ref else None,
         repository=repository_full,
@@ -93,14 +95,22 @@ def persist_review_result(
         suppressed_count=int(combined.get("suppressed_count") or 0),
         security_score=int(result.get("security_score", 100)),
         risk_score_max=float(combined.get("risk_score_max") or 0.0),
+        duration_ms=int(result.get("duration_ms") or 0),
         ai_status=str(ai_review.get("status") or "skipped"),
+        ai_provider=ai_review.get("provider"),
         ai_model=ai_review.get("model"),
+        ai_tokens_input=int(ai_review.get("tokens_input") or 0),
+        ai_tokens_output=int(ai_review.get("tokens_output") or 0),
+        ai_estimated_cost_usd=float(ai_review.get("estimated_cost_usd") or 0.0),
         ai_summary=ai_review.get("summary"),
         ai_risk_level=ai_review.get("risk_level"),
         ai_missing_tests_json=ai_review.get("missing_tests") or [],
         ai_maintainability_json=ai_review.get("maintainability_notes") or [],
         ai_security_highlights_json=ai_review.get("security_highlights") or [],
         prompt_injection_detected=bool(ai_review.get("prompt_injection_detected")),
+        prompt_injection_indicators_json=ai_review.get("prompt_injection_indicators") or [],
+        policy_verdict=str(policy.get("verdict") or "pass"),
+        policy_violations_json=policy.get("violations") or [],
         created_by_id=user.id if user else None,
     )
     db.add(review)
@@ -116,8 +126,10 @@ def persist_review_result(
                 title=str(f.get("title") or "Finding"),
                 message=str(f.get("message") or ""),
                 recommendation=str(f.get("recommendation") or ""),
+                suggested_test=f.get("suggested_test"),
                 filename=str(f.get("filename") or "unknown"),
                 line_number=int(f.get("line_number") or 1),
+                diff_position_valid=bool(f.get("diff_position_valid", True)),
                 code=str(f.get("code") or ""),
                 evidence=f.get("evidence"),
                 cwe_id=f.get("cwe_id"),

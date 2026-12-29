@@ -53,6 +53,7 @@ class Repository(Base):
     is_private: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     webhook_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     auto_review: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    policy_config_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     last_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
@@ -92,15 +93,23 @@ class Review(Base):
     suppressed_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     security_score: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
     risk_score_max: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     ai_status: Mapped[str] = mapped_column(String(32), default="skipped", nullable=False)
+    ai_provider: Mapped[str | None] = mapped_column(String(64), nullable=True)
     ai_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    ai_tokens_input: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    ai_tokens_output: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    ai_estimated_cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     ai_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     ai_risk_level: Mapped[str | None] = mapped_column(String(32), nullable=True)
     ai_missing_tests_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
     ai_maintainability_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
     ai_security_highlights_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
     prompt_injection_detected: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    prompt_injection_indicators_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    policy_verdict: Mapped[str] = mapped_column(String(32), default="pass", nullable=False)
+    policy_violations_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True, nullable=False)
@@ -128,8 +137,10 @@ class Finding(Base):
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False)
     recommendation: Mapped[str] = mapped_column(Text, nullable=False)
+    suggested_test: Mapped[str | None] = mapped_column(Text, nullable=True)
     filename: Mapped[str] = mapped_column(String(500), index=True, nullable=False)
     line_number: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    diff_position_valid: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     code: Mapped[str] = mapped_column(Text, nullable=False)
     evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
     cwe_id: Mapped[str | None] = mapped_column(String(32), index=True, nullable=True)
@@ -143,6 +154,7 @@ class Finding(Base):
     is_test_file: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     taint_flow_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="open", index=True, nullable=False)
+    feedback_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     review: Mapped[Review] = relationship(back_populates="findings")
@@ -179,6 +191,25 @@ class WebhookEvent(Base):
     status: Mapped[str] = mapped_column(String(32), default="received", nullable=False)
     payload_summary_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class ReviewJob(Base):
+    __tablename__ = "review_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    delivery_id: Mapped[str | None] = mapped_column(String(128), index=True, nullable=True)
+    repository: Mapped[str] = mapped_column(String(201), index=True, nullable=False)
+    pull_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    action: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="queued", index=True, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    include_ai: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    review_id: Mapped[int | None] = mapped_column(ForeignKey("reviews.id", ondelete="SET NULL"), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True, nullable=False)
 
 
 class AuditLog(Base):
