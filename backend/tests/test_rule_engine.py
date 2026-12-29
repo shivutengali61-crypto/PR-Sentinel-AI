@@ -241,7 +241,7 @@ def test_detect_path_traversal_unix():
 def test_detect_path_traversal_windows():
     findings = analyze_added_lines(
         "download.py",
-        [r'file_path = "..\..\windows\win.ini'],
+        [r'file_path = "..\..\windows\win.ini"'],
     )
 
     assert any(f["rule_id"] == "SEC004" for f in findings)
@@ -367,12 +367,17 @@ def test_ignore_static_public_url():
     )
 
     assert not any(f["rule_id"] == "SEC006" for f in findings)
+
+
+# SEC007: Command injection tests.
+
 def test_detect_os_system_command_injection():
     """Detect potentially unsafe os.system calls."""
     findings = analyze_added_lines(
         "app.py",
         ["os.system(user_command)"],
     )
+
     assert any(f["rule_id"] == "SEC007" for f in findings)
 
 
@@ -382,6 +387,7 @@ def test_detect_subprocess_run_shell_true():
         "app.py",
         ["subprocess.run(user_command, shell=True)"],
     )
+
     assert any(f["rule_id"] == "SEC007" for f in findings)
 
 
@@ -391,13 +397,17 @@ def test_detect_subprocess_popen_shell_true():
         "app.py",
         ["subprocess.Popen(user_command, shell=True)"],
     )
+
     assert any(f["rule_id"] == "SEC007" for f in findings)
+
+
 def test_ignore_subprocess_run_shell_false():
     """Ignore subprocess.run when shell=False."""
     findings = analyze_added_lines(
         "app.py",
         ["subprocess.run(['echo', 'hello'], shell=False)"],
     )
+
     assert not any(f["rule_id"] == "SEC007" for f in findings)
 
 
@@ -407,7 +417,12 @@ def test_ignore_subprocess_run_without_shell():
         "app.py",
         ["subprocess.run(['echo', 'hello'])"],
     )
+
     assert not any(f["rule_id"] == "SEC007" for f in findings)
+
+
+# SEC008: Insecure temporary file tests.
+
 def test_detect_insecure_tempfile_mktemp():
     findings = analyze_added_lines(
         "example.py",
@@ -457,6 +472,10 @@ def test_tempfile_detection_preserves_line_number():
 
     assert findings[0]["rule_id"] == "SEC008"
     assert findings[0]["line_number"] == 25
+
+
+# SEC009: Disabled TLS verification tests.
+
 def test_detect_requests_verify_false():
     findings = analyze_added_lines(
         "app.py",
@@ -534,11 +553,10 @@ def test_sec009_preserves_line_number():
     ]
 
     assert len(sec009) == 1
-    
     assert sec009[0]["line_number"] == 42
 
 
-def test_detect_md5_hash():
+# SEC010: Weak cryptographic hash tests.
 
 def test_detect_md5_hash():
     findings = analyze_added_lines(
