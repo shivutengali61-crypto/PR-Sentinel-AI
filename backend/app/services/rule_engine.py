@@ -76,7 +76,9 @@ SQL_INJECTION_PATTERNS = [
 ]
 
 # SEC004: Detect common path traversal sequences.
-PATH_TRAVERSAL_PATTERN = re.compile(r"""(?i)(?:\.\.[/\\]|%2e%2e(?:%2f|%5c))""")
+PATH_TRAVERSAL_PATTERN = re.compile(
+    r"""(?i)(?:(?<!\.)\.\.(?:/|\\(?![nrt"'\\]))|%2e%2e(?:%2f|%5c))"""
+)
 
 # SEC005: Detect potentially unsafe deserialization.
 INSECURE_DESERIALIZATION_PATTERN = re.compile(

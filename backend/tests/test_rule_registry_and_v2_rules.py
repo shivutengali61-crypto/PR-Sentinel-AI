@@ -119,6 +119,7 @@ def test_false_positive_reduction_for_placeholders():
         'api_key = "example_not_real"',
         'password = "xxxxxxxx"',
         'secret_key = "<YOUR_SECRET>"',
+        'msg = "truncated...\\n"',
     ]
     assert analyze_added_lines("config.py", lines) == []
 

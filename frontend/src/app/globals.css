@@ -1,0 +1,42 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    @apply bg-canvas text-ink antialiased;
+    color-scheme: dark;
+  }
+
+  ::selection {
+    background-color: rgba(16, 185, 129, 0.28);
+    color: #f8fafc;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-borderline bg-surface shadow-sm;
+  }
+
+  .card-hover {
+    @apply card transition-colors duration-150 hover:border-slate-600/80 hover:bg-surface-elevated;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-slate-950 transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-borderline bg-surface-elevated px-4 py-2 text-sm font-medium text-ink transition-colors hover:border-slate-500 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-sm font-medium text-rose-300 transition-colors hover:bg-rose-500/20 disabled:opacity-50;
+  }
+
+  .input-field {
+    @apply w-full rounded-lg border border-borderline bg-canvas px-3 py-2 text-sm text-ink placeholder-slate-500 outline-none transition-colors focus:border-accent focus:ring-1 focus:ring-accent/40;
+  }
+}

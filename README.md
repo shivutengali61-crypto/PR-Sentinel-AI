@@ -1,75 +1,148 @@
-
 # PR Sentinel AI
 
-### AI-Powered GitHub Pull Request Review Platform
+### AI-Powered GitHub Pull Request Security & Code Review Platform
 
-PR Sentinel AI is an intelligent code-review platform designed to analyse GitHub pull requests, identify potential bugs and security vulnerabilities, recommend test cases, and provide actionable review feedback.
+PR Sentinel AI analyzes GitHub pull requests and source snippets using an extensible SAST rule engine, non-executing Python AST & intraprocedural taint analysis, and prompt-hardened Gemini AI reasoning — backed by FastAPI, SQLAlchemy/PostgreSQL, Alembic migrations, and a Next.js TypeScript dashboard.
 
-## Problem Statement
+## Core Capabilities
 
-Software development teams receive multiple pull requests every day. Manual code reviews can be time-consuming, inconsistent, and vulnerable to human oversight.
+- **Extensible SAST Rule Registry** — Preserves all baseline rules (`SEC001`–`SEC010`, `QUAL001`–`QUAL002`) and adds `SEC011`–`SEC020` and `QUAL003`–`QUAL004` (24 total) with CWE/OWASP mappings, inline `# nosec` / `// pr-sentinel: ignore` suppression, test-file dampening, deduplication, and `0–10` risk scoring.
+- **Python AST Security Analyzer** (`AST001`–`AST008`) — Safe `ast.parse()` inspection with import alias resolution, multiline call detection, and YAML `SafeLoader` awareness. Never executes analyzed code.
+- **Lightweight Taint Analyzer** (`TAINT001`–`TAINT005`) — Intraprocedural source-to-sink tracking (SQL, OS command, eval/exec, filesystem path, SSRF) with sanitizer clearing (`shlex.quote`, `int`, `os.path.basename`, `html.escape`, etc.) and full data-flow trace paths.
+- **Gemini AI Review Engine** — Provider-abstracted REST integration passing API keys strictly via `x-goog-api-key` header, nonce-delimited prompt-injection defense, outbound credential redaction, Pydantic-validated JSON output, exponential backoff on 429/5xx, and graceful degradation when unavailable.
+- **Secure GitHub Integration** — Repository metadata, paginated PR retrieval and diff fetching, rate-limit header tracking, retries, HMAC-SHA256 webhook signature verification (`X-Hub-Signature-256`), and `X-GitHub-Delivery` duplicate event prevention. Never auto-posts PR comments or approves merges without explicit authorization.
+- **Persistence & Auth** — SQLAlchemy 2.0 ORM with Alembic migrations (PostgreSQL primary, SQLite zero-infra fallback), bcrypt password hashing, JWT authentication, audit logging, strict CORS allowlists, security headers, and sliding-window rate limiting.
+- **Full-Stack Dashboard** — Next.js 15, React 19, TypeScript, Tailwind CSS, and Lucide icons with landing page, auth, overview dashboard, repository management, live PR reviewer & direct code scanner, review details, findings explorer & triage, analytics, and settings/rule registry.
 
-Developers need an intelligent system that can identify potential problems before code is merged.
+## Architecture
 
-## Proposed Solution
+```
+PR-Sentinel-AI/
+├── backend/
+│   ├── main.py                       # FastAPI entrypoint, middleware, lifespan
+│   ├── alembic/                      # Database migrations (0001 initial schema)
+│   ├── app/
+│   │   ├── api/
+│   │   │   ├── routes.py             # REST endpoints & verified GitHub webhooks
+│   │   │   └── schemas.py            # Pydantic request validation schemas
+│   │   ├── core/
+│   │   │   ├── config.py             # Environment-driven configuration
+│   │   │   └── security.py           # bcrypt, JWT, rate limiter, security headers
+│   │   ├── db/
+│   │   │   ├── database.py           # SQLAlchemy engine/session/health probe
+│   │   │   ├── models.py             # User, Repo, Review, Finding, AI, Webhook, Audit
+│   │   │   └── repository.py         # Persistence & audit helpers
+│   │   └── services/
+│   │       ├── diff_analyzer.py      # Unified Git patch & line-number parser
+│   │       ├── rule_registry.py      # Extensible registry, CWE/OWASP, risk scoring
+│   │       ├── rule_engine.py        # SEC001-SEC020, QUAL001-QUAL004
+│   │       ├── ast_analyzer.py       # Python AST analyzer (AST001-AST008)
+│   │       ├── taint_analyzer.py     # Lightweight taint analyzer (TAINT001-TAINT005)
+│   │       ├── ai_review_service.py  # Gemini provider & prompt-injection defense
+│   │       ├── github_service.py     # GitHub REST client & webhook HMAC verification
+│   │       └── review_service.py     # Full multi-stage review orchestrator
+│   └── tests/                        # Unit, rule, AST/taint, AI, GitHub, API tests
+├── frontend/                         # Next.js 15 + React 19 + TypeScript + Tailwind UI
+├── Dockerfile.backend                # Non-root Python 3.12 backend container
+├── Dockerfile.frontend               # Multi-stage non-root Next.js standalone container
+├── docker-compose.yml                # PostgreSQL 16 + backend + frontend stack
+├── .github/workflows/ci.yml          # Automated backend + frontend CI pipeline
+├── alembic.ini
+├── pyproject.toml
+├── requirements.txt
+└── .env.example
+```
 
-PR Sentinel AI combines static code analysis, AI-powered reasoning, code intelligence, and security scanning to assist developers during pull request reviews.
+## Security Rule Coverage
 
-The platform generates structured findings containing:
-- Issue title
-- Severity
-- Category
-- File path and line number
-- Evidence and explanation
-- Suggested fix
-- Recommended test case
+| Range | Category | Highlights |
+|---|---|---|
+| `SEC001`–`SEC010` | Security (Preserved Baseline) | Hardcoded secrets, `eval`/`exec`, SQLi, path traversal, insecure deserialization, SSRF, command injection, `mktemp`, `verify=False`, MD5/SHA-1 |
+| `SEC011`–`SEC020` | Security (Expanded) | XSS sinks, XXE, insecure JWT (`none`/unverified), weak PRNG for tokens, wildcard CORS, known provider tokens (masked), world-writable perms, debug mode, SSTI, secrets in logs |
+| `QUAL001`–`QUAL004` | Code Quality | Debug prints, empty `except: pass`, TODO/FIXME markers, mutable default arguments |
+| `AST001`–`AST008` | Python AST | Aliased dynamic exec, shell commands, unsafe `yaml.load`, dynamic SQL AST, mutable defaults, broad empty except, multiline `verify=False`, prod `assert` |
+| `TAINT001`–`TAINT005` | Taint Flow | Source-to-sink tracking for SQL, OS command, eval/exec, path operations, and SSRF with sanitizer clearing |
 
-## Core Features
+## Local Development Setup
 
-- GitHub pull request integration
-- Automated bug detection
-- Security vulnerability analysis
-- AI-powered code reasoning
-- Automated test recommendations
-- Finding validation and deduplication
-- Review history and analytics
+### 1. Configure Environment
 
-## Technology Stack
+```bash
+cp .env.example .env
+# Edit .env with your own JWT_SECRET_KEY, DATABASE_URL, optional GITHUB_TOKEN, GEMINI_API_KEY, GITHUB_WEBHOOK_SECRET
+```
 
-- Frontend: Next.js, TypeScript, Tailwind CSS
-- Backend: Python, FastAPI
-- Database: PostgreSQL
-- Background Processing: Redis, Celery
-- Code Intelligence: Tree-sitter
-- Static Analysis: Semgrep, Ruff, Bandit
-- AI: LLM provider abstraction
-- DevOps: Docker, GitHub Actions
+### 2. Backend (FastAPI)
 
-## Security Principles
+```bash
+python3 -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
 
-- Verify GitHub webhook signatures.
-- Apply minimum required GitHub permissions.
-- Protect repository source code and credentials.
-- Treat repository content as untrusted input.
-- Defend against prompt injection.
-- Never execute untrusted pull request code directly on the API server.
+# Optional local SQLite URL for zero-infra dev:
+export DATABASE_URL="sqlite:///./pr_sentinel.db"
 
-## Development Approach
+alembic upgrade head
+uvicorn backend.main:app --reload --port 8000
+```
 
-This project follows a manual development approach with AI assistance.
+Interactive OpenAPI docs: `http://localhost:8000/docs`
 
-Every component will be implemented, understood, tested, and improved before integration.
+### 3. Frontend (Next.js)
 
-## Human Review Responsibility
+```bash
+cd frontend
+cp .env.example .env.local
+npm install
+npm run dev
+```
 
-PR Sentinel AI provides review assistance. It does not automatically approve or merge pull requests.
+Dashboard URL: `http://localhost:3000`
 
-Human reviewers retain final decision-making responsibility.
+### 4. Run Tests & Checks
 
-## Project Status
+```bash
+# Backend
+pytest -v
+ruff check backend/app/api backend/app/core backend/app/db backend/app/services/rule_registry.py backend/app/services/rule_engine.py backend/app/services/ast_analyzer.py backend/app/services/taint_analyzer.py backend/app/services/ai_review_service.py backend/app/services/github_service.py backend/app/services/review_service.py backend/main.py
 
-Under active development.
+# Frontend
+cd frontend && npm run typecheck && npm run build
+```
 
----
+## Docker Compose Deployment (PostgreSQL + Backend + Frontend)
 
-**Built as part of the 30 Days – 30 GitHub Repositories Challenge.**
+```bash
+cp .env.example .env
+# Set strong POSTGRES_PASSWORD and JWT_SECRET_KEY in .env
+docker compose up --build -d
+```
+
+- Frontend: `http://localhost:3000`
+- Backend API: `http://localhost:8000`
+- Health check: `http://localhost:8000/api/health`
+
+## Key API Endpoints
+
+- `GET /api/health` — Service health, DB connectivity, rule count, AI status
+- `GET /api/info` — Platform capabilities and version metadata
+- `POST /api/review` — Fetch & analyze a GitHub PR (`owner`, `repo`, `pull_number`, optional `include_ai`)
+- `POST /api/scan` — Direct static + AST + taint (+ optional AI) scan on submitted code
+- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me` — Authentication
+- `GET /api/rules`, `PATCH /api/rules/{rule_id}` — Rule registry listing and auth-gated toggle
+- `GET /api/repositories`, `POST /api/repositories`, `DELETE /api/repositories/{id}` — Repo management
+- `GET /api/repositories/{owner}/{repo}/pulls` — Live GitHub PR list
+- `GET /api/reviews`, `GET /api/reviews/{id}`, `DELETE /api/reviews/{id}` — Review history & details
+- `GET /api/findings`, `GET /api/findings/{id}`, `PATCH /api/findings/{id}` — Findings explorer & triage
+- `GET /api/analytics` — Real aggregated security metrics
+- `GET /api/settings/status` — Safe non-secret configuration diagnostics
+- `GET /api/audit-logs` — Authenticated audit log view
+- `POST /api/webhooks/github` — HMAC-SHA256 verified webhook receiver with duplicate delivery prevention
+
+## Security Principles & Human Authority
+
+- Never execute untrusted pull request source code during analysis.
+- Never commit `.env` files, API keys, webhook secrets, or database credentials.
+- Pass Gemini credentials strictly via `x-goog-api-key` header and redact known secret signatures outbound.
+- Wrap all untrusted PR content inside randomized nonce delimiters to resist prompt injection.
+- `AUTO_POST_GITHUB_COMMENTS` defaults to `false`; human reviewers retain final merge and review-publishing authority.

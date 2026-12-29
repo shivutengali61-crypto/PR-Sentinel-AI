@@ -1,0 +1,63 @@
+name: PR Sentinel AI CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Backend Tests, Lint & Migrations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install backend dependencies
+        run: pip install -r requirements.txt
+
+      - name: Verify Alembic migrations
+        env:
+          DATABASE_URL: sqlite:///./ci_check.db
+        run: |
+          alembic upgrade head
+          alembic downgrade base
+          alembic upgrade head
+          rm -f ci_check.db
+
+      - name: Lint modified modules with Ruff
+        run: ruff check backend/app/api backend/app/core backend/app/db backend/app/services/rule_registry.py backend/app/services/rule_engine.py backend/app/services/ast_analyzer.py backend/app/services/taint_analyzer.py backend/app/services/ai_review_service.py backend/app/services/github_service.py backend/app/services/review_service.py backend/main.py
+
+      - name: Run pytest suite
+        run: pytest -v
+
+  frontend:
+    name: Frontend Typecheck & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Production Next.js build
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8000
+        run: npm run build
