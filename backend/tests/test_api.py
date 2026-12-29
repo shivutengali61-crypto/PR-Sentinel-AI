@@ -63,3 +63,39 @@ def test_review_missing_fields():
     )
 
     assert response.status_code == 422
+def test_review_invalid_repository_name():
+    response = client.post(
+        "/api/review",
+        json={
+            "owner": "shivutengali61-crypto",
+            "repo": "invalid repo!",
+            "pull_number": 10
+        }
+    )
+
+    assert response.status_code == 422
+
+
+def test_review_invalid_owner_name():
+    response = client.post(
+        "/api/review",
+        json={
+            "owner": "invalid owner!",
+            "repo": "PR-Sentinel-AI",
+            "pull_number": 10
+        }
+    )
+
+    assert response.status_code == 422
+
+
+def test_review_missing_pull_number():
+    response = client.post(
+        "/api/review",
+        json={
+            "owner": "shivutengali61-crypto",
+            "repo": "PR-Sentinel-AI"
+        }
+    )
+
+    assert response.status_code == 422
