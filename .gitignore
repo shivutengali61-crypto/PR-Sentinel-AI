@@ -33,6 +33,7 @@ frontend/out/
 frontend/coverage/
 frontend/.env.local
 .next/
+*.tsbuildinfo
 
 # IDE / OS
 .vscode/
