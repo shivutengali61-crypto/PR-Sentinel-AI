@@ -32,7 +32,7 @@ DANGEROUS_EXECUTION_PATTERN = re.compile(
 # QUAL001: Detect debug output.
 DEBUG_PATTERNS = [
     re.compile(r"\bprint\s*\("),
-    re.compile(r"\bconsole\.log\s*\("),
+    re.compile(r"\bconsole\s*\.\s*log\s*\("),
 ]
 
 
@@ -72,6 +72,12 @@ COMMAND_INJECTION_PATTERNS = [
         r".*?\bshell\s*=\s*True\b"
     ),
 ]
+
+
+# SEC008: Detect insecure temporary file creation.
+INSECURE_TEMP_FILE_PATTERN = re.compile(
+    r"\btempfile\s*\.\s*mktemp\s*\("
+)
 
 
 def _finding(
@@ -272,7 +278,22 @@ def analyze_added_lines(
                 )
             )
 
-        # Rule 8: Debug output.
+        # Rule 8: Insecure temporary file creation.
+        if INSECURE_TEMP_FILE_PATTERN.search(line):
+            findings.append(
+                _finding(
+                    "SEC008",
+                    "High",
+                    "Insecure temporary file creation",
+                    "tempfile.mktemp() generates a temporary filename without securely creating the file, potentially introducing a race condition.",
+                    "Use tempfile.NamedTemporaryFile() or tempfile.TemporaryFile() to create temporary files securely.",
+                    filename,
+                    line_number,
+                    line,
+                )
+            )
+
+        # Rule 9: Debug output.
         if any(
             pattern.search(line)
             for pattern in DEBUG_PATTERNS
@@ -290,7 +311,7 @@ def analyze_added_lines(
                 )
             )
 
-    # Rule 9: Empty exception handler.
+    # Rule 10: Empty exception handler.
     for index, (line_number, line) in enumerate(normalized_lines):
 
         if re.match(r"^\s*except\b.*:\s*(#.*)?$", line):

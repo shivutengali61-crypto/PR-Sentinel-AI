@@ -408,3 +408,52 @@ def test_ignore_subprocess_run_without_shell():
         ["subprocess.run(['echo', 'hello'])"],
     )
     assert not any(f["rule_id"] == "SEC007" for f in findings)
+def test_detect_insecure_tempfile_mktemp():
+    findings = analyze_added_lines(
+        "example.py",
+        ["path = tempfile.mktemp()"],
+    )
+
+    assert any(
+        finding["rule_id"] == "SEC008"
+        for finding in findings
+    )
+
+
+def test_detect_insecure_tempfile_with_spaces():
+    findings = analyze_added_lines(
+        "example.py",
+        ["path = tempfile . mktemp()"],
+    )
+
+    assert any(
+        finding["rule_id"] == "SEC008"
+        for finding in findings
+    )
+
+
+def test_ignore_safe_named_temporary_file():
+    findings = analyze_added_lines(
+        "example.py",
+        ["tempfile.NamedTemporaryFile()"],
+    )
+
+    assert not any(
+        finding["rule_id"] == "SEC008"
+        for finding in findings
+    )
+
+
+def test_tempfile_detection_preserves_line_number():
+    findings = analyze_added_lines(
+        "example.py",
+        [
+            {
+                "line_number": 25,
+                "content": "path = tempfile.mktemp()",
+            }
+        ],
+    )
+
+    assert findings[0]["rule_id"] == "SEC008"
+    assert findings[0]["line_number"] == 25
