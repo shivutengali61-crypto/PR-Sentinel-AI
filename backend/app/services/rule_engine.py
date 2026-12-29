@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 
+# SEC001: Detect possible hardcoded credentials.
 SECRET_PATTERN = re.compile(
     r"""(?i)\b(api_key|secret_key|password|passwd|access_token)\b"""
     r"""\s*[:=]\s*["']([^"']{6,})["']"""
@@ -21,24 +22,37 @@ PLACEHOLDER_VALUES = {
     "your_password",
 }
 
+
+# SEC002: Detect dangerous dynamic execution.
 DANGEROUS_EXECUTION_PATTERN = re.compile(
     r"\b(eval|exec)\s*\("
 )
 
+
+# QUAL001: Detect debug output.
 DEBUG_PATTERNS = [
     re.compile(r"\bprint\s*\("),
     re.compile(r"\bconsole\.log\s*\("),
 ]
 
+
+# SEC003: Detect potential SQL injection.
 SQL_INJECTION_PATTERNS = [
     re.compile(r"""(?i)\.execute\s*\(\s*f["']"""),
     re.compile(r"""(?i)\.execute\s*\([^)]*%\s*"""),
     re.compile(r"""(?i)\.execute\s*\([^)]*\.format\s*\("""),
 ]
 
+
 # SEC004: Detect common path traversal sequences.
 PATH_TRAVERSAL_PATTERN = re.compile(
     r"""(?i)(?:\.\.[/\\]|%2e%2e(?:%2f|%5c))"""
+)
+
+
+# SEC005: Detect potentially unsafe deserialization.
+INSECURE_DESERIALIZATION_PATTERN = re.compile(
+    r"\b(?:pickle\s*\.\s*(?:loads|load)|yaml\s*\.\s*load)\s*\("
 )
 
 
@@ -192,7 +206,22 @@ def analyze_added_lines(
                 )
             )
 
-        # Rule 5: Debug output.
+        # Rule 5: Insecure deserialization.
+        if INSECURE_DESERIALIZATION_PATTERN.search(line):
+            findings.append(
+                _finding(
+                    "SEC005",
+                    "High",
+                    "Potential insecure deserialization",
+                    "pickle.load(), pickle.loads(), or yaml.load() may process untrusted data unsafely.",
+                    "Avoid deserializing untrusted data with pickle. Use yaml.safe_load() for YAML and validate input sources.",
+                    filename,
+                    line_number,
+                    line,
+                )
+            )
+
+        # Rule 6: Debug output.
         if any(
             pattern.search(line)
             for pattern in DEBUG_PATTERNS
@@ -210,7 +239,7 @@ def analyze_added_lines(
                 )
             )
 
-    # Rule 6: Empty exception handler.
+    # Rule 7: Empty exception handler.
     for index, (line_number, line) in enumerate(normalized_lines):
 
         if re.match(r"^\s*except\b.*:\s*(#.*)?$", line):

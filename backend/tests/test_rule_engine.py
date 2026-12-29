@@ -269,3 +269,59 @@ def test_path_traversal_preserves_github_line_number():
     assert len(findings) == 1
     assert findings[0]["rule_id"] == "SEC004"
     assert findings[0]["line_number"] == 73
+
+# SEC005: Insecure deserialization tests.
+
+
+def test_detect_pickle_loads():
+    findings = analyze_added_lines(
+        "app.py",
+        ["data = pickle.loads(user_input)"],
+    )
+
+    assert len(findings) == 1
+    assert findings[0]["rule_id"] == "SEC005"
+    assert findings[0]["severity"] == "High"
+
+
+def test_detect_pickle_load():
+    findings = analyze_added_lines(
+        "app.py",
+        ["data = pickle.load(file_object)"],
+    )
+
+    assert any(f["rule_id"] == "SEC005" for f in findings)
+
+
+def test_detect_unsafe_yaml_load():
+    findings = analyze_added_lines(
+        "config.py",
+        ["config = yaml.load(user_input)"],
+    )
+
+    assert any(f["rule_id"] == "SEC005" for f in findings)
+
+
+def test_ignore_yaml_safe_load():
+    findings = analyze_added_lines(
+        "config.py",
+        ["config = yaml.safe_load(user_input)"],
+    )
+
+    assert not any(f["rule_id"] == "SEC005" for f in findings)
+
+
+def test_deserialization_preserves_github_line_number():
+    findings = analyze_added_lines(
+        "app.py",
+        [
+            {
+                "line_number": 85,
+                "content": "data = pickle.loads(user_input)",
+            }
+        ],
+    )
+
+    assert len(findings) == 1
+    assert findings[0]["rule_id"] == "SEC005"
+    assert findings[0]["line_number"] == 85
