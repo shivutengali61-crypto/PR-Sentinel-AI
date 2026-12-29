@@ -457,3 +457,81 @@ def test_tempfile_detection_preserves_line_number():
 
     assert findings[0]["rule_id"] == "SEC008"
     assert findings[0]["line_number"] == 25
+def test_detect_requests_verify_false():
+    findings = analyze_added_lines(
+        "app.py",
+        ['requests.get(url, verify=False)'],
+    )
+
+    assert any(
+        finding["rule_id"] == "SEC009"
+        for finding in findings
+    )
+
+
+def test_detect_httpx_verify_false():
+    findings = analyze_added_lines(
+        "app.py",
+        ['httpx.get(url, verify=False)'],
+    )
+
+    assert any(
+        finding["rule_id"] == "SEC009"
+        for finding in findings
+    )
+
+
+def test_detect_verify_false_with_spaces():
+    findings = analyze_added_lines(
+        "app.py",
+        ['requests.post(url, verify = False)'],
+    )
+
+    assert any(
+        finding["rule_id"] == "SEC009"
+        for finding in findings
+    )
+
+
+def test_ignore_requests_verify_true():
+    findings = analyze_added_lines(
+        "app.py",
+        ['requests.get(url, verify=True)'],
+    )
+
+    assert not any(
+        finding["rule_id"] == "SEC009"
+        for finding in findings
+    )
+
+
+def test_ignore_requests_default_verification():
+    findings = analyze_added_lines(
+        "app.py",
+        ['requests.get(url)'],
+    )
+
+    assert not any(
+        finding["rule_id"] == "SEC009"
+        for finding in findings
+    )
+
+
+def test_sec009_preserves_line_number():
+    findings = analyze_added_lines(
+        "app.py",
+        [
+            {
+                "line_number": 42,
+                "content": "requests.get(url, verify=False)",
+            }
+        ],
+    )
+
+    sec009 = [
+        finding for finding in findings
+        if finding["rule_id"] == "SEC009"
+    ]
+
+    assert len(sec009) == 1
+    assert sec009[0]["line_number"] == 42

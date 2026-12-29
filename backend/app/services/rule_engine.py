@@ -30,7 +30,6 @@ DANGEROUS_EXECUTION_PATTERN = re.compile(
 
 
 # QUAL001: Detect debug output.
-
 DEBUG_PATTERNS = [
     re.compile(r"\bprint\s*\("),
     re.compile(r"\bconsole\s*\.\s*log\s*\("),
@@ -78,6 +77,14 @@ COMMAND_INJECTION_PATTERNS = [
 # SEC008: Detect insecure temporary file creation.
 INSECURE_TEMP_FILE_PATTERN = re.compile(
     r"\btempfile\s*\.\s*mktemp\s*\("
+)
+
+
+# SEC009: Detect disabled TLS certificate verification.
+INSECURE_TLS_PATTERN = re.compile(
+    r"\b(?:requests|httpx)\s*\.\s*"
+    r"(?:get|post|put|delete|patch|request)\s*"
+    r"\([^)]*\bverify\s*=\s*False\b"
 )
 
 
@@ -294,7 +301,22 @@ def analyze_added_lines(
                 )
             )
 
-        # Rule 9: Debug output.
+        # Rule 9: Insecure TLS certificate verification.
+        if INSECURE_TLS_PATTERN.search(line):
+            findings.append(
+                _finding(
+                    "SEC009",
+                    "High",
+                    "Insecure TLS certificate verification",
+                    "TLS certificate verification is disabled, which may expose HTTPS requests to man-in-the-middle attacks.",
+                    "Keep certificate verification enabled. Configure a trusted CA bundle if needed.",
+                    filename,
+                    line_number,
+                    line,
+                )
+            )
+
+        # Rule 10: Debug output.
         if any(
             pattern.search(line)
             for pattern in DEBUG_PATTERNS
@@ -312,7 +334,7 @@ def analyze_added_lines(
                 )
             )
 
-    # Rule 10: Empty exception handler.
+    # Rule 11: Empty exception handler.
     for index, (line_number, line) in enumerate(normalized_lines):
 
         if re.match(r"^\s*except\b.*:\s*(#.*)?$", line):
