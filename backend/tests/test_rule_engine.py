@@ -367,3 +367,44 @@ def test_ignore_static_public_url():
     )
 
     assert not any(f["rule_id"] == "SEC006" for f in findings)
+def test_detect_os_system_command_injection():
+    """Detect potentially unsafe os.system calls."""
+    findings = analyze_added_lines(
+        "app.py",
+        ["os.system(user_command)"],
+    )
+    assert any(f["rule_id"] == "SEC007" for f in findings)
+
+
+def test_detect_subprocess_run_shell_true():
+    """Detect subprocess.run with shell=True."""
+    findings = analyze_added_lines(
+        "app.py",
+        ["subprocess.run(user_command, shell=True)"],
+    )
+    assert any(f["rule_id"] == "SEC007" for f in findings)
+
+
+def test_detect_subprocess_popen_shell_true():
+    """Detect subprocess.Popen with shell=True."""
+    findings = analyze_added_lines(
+        "app.py",
+        ["subprocess.Popen(user_command, shell=True)"],
+    )
+    assert any(f["rule_id"] == "SEC007" for f in findings)
+def test_ignore_subprocess_run_shell_false():
+    """Ignore subprocess.run when shell=False."""
+    findings = analyze_added_lines(
+        "app.py",
+        ["subprocess.run(['echo', 'hello'], shell=False)"],
+    )
+    assert not any(f["rule_id"] == "SEC007" for f in findings)
+
+
+def test_ignore_subprocess_run_without_shell():
+    """Ignore subprocess.run when shell is not specified."""
+    findings = analyze_added_lines(
+        "app.py",
+        ["subprocess.run(['echo', 'hello'])"],
+    )
+    assert not any(f["rule_id"] == "SEC007" for f in findings)

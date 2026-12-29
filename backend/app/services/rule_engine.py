@@ -64,6 +64,16 @@ SSRF_PATTERN = re.compile(
 )
 
 
+# SEC007: Detect potential command injection.
+COMMAND_INJECTION_PATTERNS = [
+    re.compile(r"\bos\s*\.\s*system\s*\("),
+    re.compile(
+        r"\bsubprocess\s*\.\s*(?:run|Popen)\s*\("
+        r".*?\bshell\s*=\s*True\b"
+    ),
+]
+
+
 def _finding(
     rule_id: str,
     severity: str,
@@ -244,7 +254,25 @@ def analyze_added_lines(
                 )
             )
 
-        # Rule 7: Debug output.
+        # Rule 7: Potential command injection.
+        if any(
+            pattern.search(line)
+            for pattern in COMMAND_INJECTION_PATTERNS
+        ):
+            findings.append(
+                _finding(
+                    "SEC007",
+                    "High",
+                    "Potential command injection",
+                    "An operating-system command may be executed through an unsafe shell call.",
+                    "Avoid os.system(). Use subprocess with shell=False and pass command arguments as a list. Never pass untrusted input directly to a shell.",
+                    filename,
+                    line_number,
+                    line,
+                )
+            )
+
+        # Rule 8: Debug output.
         if any(
             pattern.search(line)
             for pattern in DEBUG_PATTERNS
@@ -262,7 +290,7 @@ def analyze_added_lines(
                 )
             )
 
-    # Rule 8: Empty exception handler.
+    # Rule 9: Empty exception handler.
     for index, (line_number, line) in enumerate(normalized_lines):
 
         if re.match(r"^\s*except\b.*:\s*(#.*)?$", line):
