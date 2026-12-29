@@ -30,6 +30,7 @@ DANGEROUS_EXECUTION_PATTERN = re.compile(
 
 
 # QUAL001: Detect debug output.
+
 DEBUG_PATTERNS = [
     re.compile(r"\bprint\s*\("),
     re.compile(r"\bconsole\s*\.\s*log\s*\("),
