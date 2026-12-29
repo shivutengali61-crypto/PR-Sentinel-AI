@@ -63,30 +63,72 @@ PR-Sentinel-AI/
 | `AST001`–`AST008` | Python AST | Aliased dynamic exec, shell commands, unsafe `yaml.load`, dynamic SQL AST, mutable defaults, broad empty except, multiline `verify=False`, prod `assert` |
 | `TAINT001`–`TAINT005` | Taint Flow | Source-to-sink tracking for SQL, OS command, eval/exec, path operations, and SSRF with sanitizer clearing |
 
-## Local Development Setup
+## Windows 11 Local Hosting (`D:\PR-Sentinel-AI`)
+
+### Start Locally (Recommended)
+
+Open PowerShell inside `D:\PR-Sentinel-AI` and run:
+
+```powershell
+# One-time if PowerShell blocks local scripts:
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+
+# Start FastAPI backend + Next.js frontend
+.\start.ps1
+```
+
+Optional flags:
+
+```powershell
+.\start.ps1 -OpenBrowser   # Launch the dashboard in your default browser once ready
+.\start.ps1 -NoFrontend    # Start only the FastAPI backend
+.\start.ps1 -SkipInstall   # Skip pip/npm dependency checks after first setup
+.\start.ps1 -NoReload      # Run Uvicorn without auto-reload
+```
+
+`start.ps1` automatically creates `.venv`, installs dependencies if missing, generates a local `.env` (with a random `JWT_SECRET_KEY`) and `frontend\.env.local`, runs Alembic migrations against SQLite (`pr_sentinel.db`), starts both servers in the background, verifies `/api/health`, and writes PIDs/logs to `.runtime\`.
+
+### Local URLs
+
+- **Frontend Dashboard:** `http://localhost:3000`
+- **Backend API:** `http://127.0.0.1:8000`
+- **Health Check:** `http://127.0.0.1:8000/api/health`
+- **OpenAPI Docs:** `http://127.0.0.1:8000/docs`
+
+### Stop Locally
+
+```powershell
+.\stop.ps1
+```
+
+If you started the servers manually in separate terminals, press `Ctrl + C` in each terminal window. To check if a port is still held on Windows:
+
+```powershell
+Get-NetTCPConnection -LocalPort 8000,3000 -State Listen
+```
+
+## Local Development Setup (Manual / Cross-Platform)
 
 ### 1. Configure Environment
 
 ```bash
 cp .env.example .env
-# Edit .env with your own JWT_SECRET_KEY, DATABASE_URL, optional GITHUB_TOKEN, GEMINI_API_KEY, GITHUB_WEBHOOK_SECRET
+# Edit .env with your own JWT_SECRET_KEY (and optional GITHUB_TOKEN, GEMINI_API_KEY, GITHUB_WEBHOOK_SECRET)
+# SQLite (sqlite:///./pr_sentinel.db) is configured by default; switch to PostgreSQL for production.
 ```
 
 ### 2. Backend (FastAPI)
 
 ```bash
 python3 -m venv .venv
-source .venv/bin/activate   # Windows: .venv\Scripts\activate
+source .venv/bin/activate   # Windows: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-# Optional local SQLite URL for zero-infra dev:
-export DATABASE_URL="sqlite:///./pr_sentinel.db"
-
 alembic upgrade head
-uvicorn backend.main:app --reload --port 8000
+uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Interactive OpenAPI docs: `http://localhost:8000/docs`
+Interactive OpenAPI docs: `http://127.0.0.1:8000/docs`
 
 ### 3. Frontend (Next.js)
 

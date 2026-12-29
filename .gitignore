@@ -39,3 +39,6 @@ frontend/.env.local
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local startup runtime PIDs & logs
+.runtime/
