@@ -88,6 +88,12 @@ INSECURE_TLS_PATTERN = re.compile(
 )
 
 
+# SEC010: Detect weak cryptographic hashing algorithms.
+WEAK_CRYPTO_HASH_PATTERN = re.compile(
+    r"\bhashlib\s*\.\s*(?:md5|sha1)\s*\("
+)
+
+
 def _finding(
     rule_id: str,
     severity: str,
@@ -316,7 +322,22 @@ def analyze_added_lines(
                 )
             )
 
-        # Rule 10: Debug output.
+        # Rule 10: Weak cryptographic hashing.
+        if WEAK_CRYPTO_HASH_PATTERN.search(line):
+            findings.append(
+                _finding(
+                    "SEC010",
+                    "Medium",
+                    "Weak cryptographic hash",
+                    "The code uses MD5 or SHA-1, which are unsuitable for security-sensitive hashing.",
+                    "Use SHA-256 or SHA-3 for general integrity hashing. For passwords, use Argon2id, scrypt, or bcrypt.",
+                    filename,
+                    line_number,
+                    line,
+                )
+            )
+
+        # Rule 11: Debug output.
         if any(
             pattern.search(line)
             for pattern in DEBUG_PATTERNS
@@ -334,7 +355,7 @@ def analyze_added_lines(
                 )
             )
 
-    # Rule 11: Empty exception handler.
+    # Rule 12: Empty exception handler.
     for index, (line_number, line) in enumerate(normalized_lines):
 
         if re.match(r"^\s*except\b.*:\s*(#.*)?$", line):

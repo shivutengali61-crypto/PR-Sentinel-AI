@@ -534,4 +534,63 @@ def test_sec009_preserves_line_number():
     ]
 
     assert len(sec009) == 1
+    
     assert sec009[0]["line_number"] == 42
+
+
+def test_detect_md5_hash():
+
+def test_detect_md5_hash():
+    findings = analyze_added_lines(
+        "app.py",
+        ["hashlib.md5(data).hexdigest()"],
+    )
+
+    assert any(
+        finding["rule_id"] == "SEC010"
+        for finding in findings
+    )
+
+
+def test_detect_sha1_hash():
+    findings = analyze_added_lines(
+        "app.py",
+        ["hashlib.sha1(data).hexdigest()"],
+    )
+
+    assert any(
+        finding["rule_id"] == "SEC010"
+        for finding in findings
+    )
+
+
+def test_ignore_sha256_hash():
+    findings = analyze_added_lines(
+        "app.py",
+        ["hashlib.sha256(data).hexdigest()"],
+    )
+
+    assert not any(
+        finding["rule_id"] == "SEC010"
+        for finding in findings
+    )
+
+
+def test_sec010_preserves_line_number():
+    findings = analyze_added_lines(
+        "app.py",
+        [
+            {
+                "line_number": 55,
+                "content": "hashlib.md5(data).hexdigest()",
+            }
+        ],
+    )
+
+    sec010 = [
+        finding for finding in findings
+        if finding["rule_id"] == "SEC010"
+    ]
+
+    assert len(sec010) == 1
+    assert sec010[0]["line_number"] == 55
