@@ -1,38 +1,105 @@
+"""Application configuration loaded from environment variables.
+
+Preserves all v1 Settings attributes for backward compatibility while adding
+configuration for Gemini AI, PostgreSQL/SQLAlchemy, JWT auth, webhooks, CORS,
+and rate limiting.
+"""
+
+from __future__ import annotations
 
 import os
+import secrets
 
 from dotenv import load_dotenv
 
-
-# Load environment variables from the project's .env file
+# Load environment variables from the project's .env file (never committed)
 load_dotenv()
 
 
+def _parse_bool(value: str | None, default: bool = False) -> bool:
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _parse_csv(value: str | None, default: list[str]) -> list[str]:
+    if not value or not value.strip():
+        return list(default)
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+_DEFAULT_JWT_SECRET = secrets.token_urlsafe(48)
+
+
 class Settings:
-    APP_NAME: str = os.getenv(
-        "APP_NAME",
-        "PR Sentinel AI"
+    # Application metadata (v1 preserved)
+    APP_NAME: str = os.getenv("APP_NAME", "PR Sentinel AI")
+    APP_VERSION: str = os.getenv("APP_VERSION", "2.0.0")
+    APP_ENV: str = os.getenv("APP_ENV", "development")
+    DEBUG: bool = _parse_bool(os.getenv("DEBUG"), default=False)
+
+    # GitHub integration (v1 preserved + webhook & safety controls)
+    GITHUB_TOKEN: str | None = os.getenv("GITHUB_TOKEN") or None
+    GITHUB_API_URL: str = os.getenv("GITHUB_API_URL", "https://api.github.com")
+    GITHUB_WEBHOOK_SECRET: str | None = os.getenv("GITHUB_WEBHOOK_SECRET") or None
+    GITHUB_MAX_RETRIES: int = int(os.getenv("GITHUB_MAX_RETRIES", "2"))
+    # Explicit authorization safeguard: never auto-post PR comments unless enabled
+    AUTO_POST_GITHUB_COMMENTS: bool = _parse_bool(
+        os.getenv("AUTO_POST_GITHUB_COMMENTS"), default=False
     )
 
-    APP_VERSION: str = os.getenv(
-        "APP_VERSION",
-        "1.0.0"
+    # Gemini AI integration
+    GEMINI_API_KEY: str | None = os.getenv("GEMINI_API_KEY") or None
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    GEMINI_API_URL: str = os.getenv(
+        "GEMINI_API_URL", "https://generativelanguage.googleapis.com/v1beta"
+    )
+    GEMINI_TIMEOUT_SECONDS: float = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "30.0"))
+    GEMINI_MAX_RETRIES: int = int(os.getenv("GEMINI_MAX_RETRIES", "2"))
+    AI_REVIEW_ENABLED: bool = _parse_bool(os.getenv("AI_REVIEW_ENABLED"), default=True)
+
+    # Database (PostgreSQL primary; SQLite fallback for local dev/testing)
+    DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./pr_sentinel.db")
+
+    # Authentication & Security
+    JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY") or _DEFAULT_JWT_SECRET
+    JWT_EXPIRE_MINUTES: int = int(os.getenv("JWT_EXPIRE_MINUTES", "1440"))
+    JWT_ALGORITHM: str = "HS256"
+
+    # CORS (explicit allowlist — never wildcard with credentials)
+    CORS_ORIGINS: list[str] = _parse_csv(
+        os.getenv("CORS_ORIGINS"),
+        ["http://localhost:3000", "http://127.0.0.1:3000"],
     )
 
-    APP_ENV: str = os.getenv(
-        "APP_ENV",
-        "development"
-    )
+    # Rate limiting
+    RATE_LIMIT_ENABLED: bool = _parse_bool(os.getenv("RATE_LIMIT_ENABLED"), default=True)
+    RATE_LIMIT_REQUESTS: int = int(os.getenv("RATE_LIMIT_REQUESTS", "120"))
+    RATE_LIMIT_WINDOW_SECONDS: int = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60"))
 
-    DEBUG: bool = os.getenv(
-        "DEBUG",
-        "false"
-    ).lower() == "true"
+    # Analysis bounds
+    MAX_PR_FILES_FOR_AI: int = int(os.getenv("MAX_PR_FILES_FOR_AI", "20"))
+    MAX_DIFF_CHARS_FOR_AI: int = int(os.getenv("MAX_DIFF_CHARS_FOR_AI", "24000"))
 
-    # GitHub integration
-    GITHUB_TOKEN: str | None = os.getenv("GITHUB_TOKEN")
+    def is_jwt_secret_ephemeral(self) -> bool:
+        return not os.getenv("JWT_SECRET_KEY")
 
-    GITHUB_API_URL: str = "https://api.github.com"
+    def public_status(self) -> dict[str, object]:
+        """Return safe non-secret configuration status for API/UI diagnostics."""
+        return {
+            "app_name": self.APP_NAME,
+            "version": self.APP_VERSION,
+            "environment": self.APP_ENV,
+            "github_token_configured": bool(self.GITHUB_TOKEN),
+            "github_webhook_secret_configured": bool(self.GITHUB_WEBHOOK_SECRET),
+            "gemini_configured": bool(self.GEMINI_API_KEY),
+            "gemini_model": self.GEMINI_MODEL,
+            "ai_review_enabled": self.AI_REVIEW_ENABLED,
+            "auto_post_github_comments": self.AUTO_POST_GITHUB_COMMENTS,
+            "database_dialect": self.DATABASE_URL.split(":", 1)[0].split("+", 1)[0],
+            "rate_limit_enabled": self.RATE_LIMIT_ENABLED,
+            "cors_origins": self.CORS_ORIGINS,
+        }
 
 
 settings = Settings()
