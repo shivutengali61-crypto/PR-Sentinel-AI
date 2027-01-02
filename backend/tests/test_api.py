@@ -1,12 +1,11 @@
 
-import pytest
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.services.github_service import GitHubAPIError
 from backend.main import app
-
 
 client = TestClient(app)
 

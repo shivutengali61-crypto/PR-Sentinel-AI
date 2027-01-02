@@ -4,7 +4,6 @@
 import re
 from typing import Any
 
-
 HUNK_PATTERN = re.compile(
     r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@"
 )

@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend:
     name: Backend Tests, Lint & Migrations
@@ -31,8 +38,8 @@ jobs:
           alembic upgrade head
           rm -f ci_check.db
 
-      - name: Lint modified modules with Ruff
-        run: ruff check backend/app/api backend/app/core backend/app/db backend/app/services/rule_registry.py backend/app/services/rule_engine.py backend/app/services/ast_analyzer.py backend/app/services/taint_analyzer.py backend/app/services/ai_review_service.py backend/app/services/github_service.py backend/app/services/review_service.py backend/main.py
+      - name: Lint backend modules and tests with Ruff
+        run: ruff check backend
 
       - name: Run pytest suite
         run: pytest -v

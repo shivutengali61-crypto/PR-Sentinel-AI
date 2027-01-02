@@ -6,7 +6,6 @@ from backend.app.services.rule_engine import (
     analyze_changed_files,
 )
 
-
 # SEC001: Hardcoded credentials tests.
 
 def test_detect_hardcoded_secret():
