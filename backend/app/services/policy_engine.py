@@ -17,6 +17,27 @@ DEFAULT_SECURITY_POLICY: dict[str, Any] = {
 }
 
 
+_INT_POLICY_KEYS = ("max_critical", "max_high", "min_security_score")
+
+
+def _parse_policy_int(key: str, value: Any) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"Policy setting {key!r} must be an integer, not a boolean.")
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError(
+            f"Policy setting {key!r} must be an integer (got {value!r})."
+        ) from error
+    if parsed < 0:
+        raise ValueError(f"Policy setting {key!r} must be >= 0 (got {parsed}).")
+    if key == "min_security_score" and parsed > 100:
+        raise ValueError(
+            f"Policy setting {key!r} must be between 0 and 100 (got {parsed})."
+        )
+    return parsed
+
+
 def merge_policy(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     """Merge optional per-repository policy overrides over safe defaults."""
     policy = dict(DEFAULT_SECURITY_POLICY)
@@ -24,7 +45,10 @@ def merge_policy(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
         return policy
     for key in DEFAULT_SECURITY_POLICY:
         if key in overrides and overrides[key] is not None:
-            policy[key] = overrides[key]
+            if key in _INT_POLICY_KEYS:
+                policy[key] = _parse_policy_int(key, overrides[key])
+            else:
+                policy[key] = overrides[key]
     return policy
 
 

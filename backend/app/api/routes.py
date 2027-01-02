@@ -561,7 +561,13 @@ def update_repository_policy(
     if auto_review_flag is not None:
         repo.auto_review = bool(auto_review_flag)
     if updates:
-        current_policy.update(updates)
+        try:
+            current_policy = merge_policy({**current_policy, **updates})
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(error),
+            ) from error
         repo.policy_config_json = current_policy
     db.commit()
     db.refresh(repo)

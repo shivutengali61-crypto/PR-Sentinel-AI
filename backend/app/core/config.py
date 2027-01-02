@@ -28,6 +28,40 @@ def _parse_csv(value: str | None, default: list[str]) -> list[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
+def _parse_int(name: str, default: int, *, minimum: int | None = None) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        parsed = int(raw.strip())
+    except ValueError as error:
+        raise ValueError(
+            f"Invalid integer for environment variable {name!r}: {raw!r}."
+        ) from error
+    if minimum is not None and parsed < minimum:
+        raise ValueError(
+            f"Environment variable {name!r} must be >= {minimum} (got {parsed})."
+        )
+    return parsed
+
+
+def _parse_float(name: str, default: float, *, minimum: float | None = None) -> float:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        parsed = float(raw.strip())
+    except ValueError as error:
+        raise ValueError(
+            f"Invalid number for environment variable {name!r}: {raw!r}."
+        ) from error
+    if minimum is not None and parsed < minimum:
+        raise ValueError(
+            f"Environment variable {name!r} must be >= {minimum} (got {parsed})."
+        )
+    return parsed
+
+
 _DEFAULT_JWT_SECRET = secrets.token_urlsafe(48)
 
 
@@ -42,7 +76,7 @@ class Settings:
     GITHUB_TOKEN: str | None = os.getenv("GITHUB_TOKEN") or None
     GITHUB_API_URL: str = os.getenv("GITHUB_API_URL", "https://api.github.com")
     GITHUB_WEBHOOK_SECRET: str | None = os.getenv("GITHUB_WEBHOOK_SECRET") or None
-    GITHUB_MAX_RETRIES: int = int(os.getenv("GITHUB_MAX_RETRIES", "2"))
+    GITHUB_MAX_RETRIES: int = _parse_int("GITHUB_MAX_RETRIES", 2, minimum=0)
     # Explicit authorization safeguard: never auto-post PR comments unless enabled
     AUTO_POST_GITHUB_COMMENTS: bool = _parse_bool(
         os.getenv("AUTO_POST_GITHUB_COMMENTS"), default=False
@@ -55,26 +89,26 @@ class Settings:
     GEMINI_API_URL: str = os.getenv(
         "GEMINI_API_URL", "https://generativelanguage.googleapis.com/v1beta"
     )
-    GEMINI_TIMEOUT_SECONDS: float = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "30.0"))
-    GEMINI_MAX_RETRIES: int = int(os.getenv("GEMINI_MAX_RETRIES", "2"))
+    GEMINI_TIMEOUT_SECONDS: float = _parse_float("GEMINI_TIMEOUT_SECONDS", 30.0, minimum=0.1)
+    GEMINI_MAX_RETRIES: int = _parse_int("GEMINI_MAX_RETRIES", 2, minimum=0)
     AI_REVIEW_ENABLED: bool = _parse_bool(os.getenv("AI_REVIEW_ENABLED"), default=True)
 
     # OpenAI-compatible provider (OpenAI, Ollama, vLLM, Groq, OpenRouter, etc.)
     OPENAI_API_KEY: str | None = os.getenv("OPENAI_API_KEY") or None
     OPENAI_API_BASE_URL: str = os.getenv("OPENAI_API_BASE_URL", "https://api.openai.com/v1")
     OPENAI_MODEL: str = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-    OPENAI_TIMEOUT_SECONDS: float = float(os.getenv("OPENAI_TIMEOUT_SECONDS", "30.0"))
+    OPENAI_TIMEOUT_SECONDS: float = _parse_float("OPENAI_TIMEOUT_SECONDS", 30.0, minimum=0.1)
 
     # Async webhook job queue controls
     WEBHOOK_AUTO_ENQUEUE: bool = _parse_bool(os.getenv("WEBHOOK_AUTO_ENQUEUE"), default=True)
-    JOB_MAX_ATTEMPTS: int = int(os.getenv("JOB_MAX_ATTEMPTS", "3"))
+    JOB_MAX_ATTEMPTS: int = _parse_int("JOB_MAX_ATTEMPTS", 3, minimum=1)
 
     # Database (PostgreSQL primary; SQLite fallback for local dev/testing)
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./pr_sentinel.db")
 
     # Authentication & Security
     JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY") or _DEFAULT_JWT_SECRET
-    JWT_EXPIRE_MINUTES: int = int(os.getenv("JWT_EXPIRE_MINUTES", "1440"))
+    JWT_EXPIRE_MINUTES: int = _parse_int("JWT_EXPIRE_MINUTES", 1440, minimum=1)
     JWT_ALGORITHM: str = "HS256"
 
     # CORS (explicit allowlist — never wildcard with credentials)
@@ -85,12 +119,12 @@ class Settings:
 
     # Rate limiting
     RATE_LIMIT_ENABLED: bool = _parse_bool(os.getenv("RATE_LIMIT_ENABLED"), default=True)
-    RATE_LIMIT_REQUESTS: int = int(os.getenv("RATE_LIMIT_REQUESTS", "120"))
-    RATE_LIMIT_WINDOW_SECONDS: int = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60"))
+    RATE_LIMIT_REQUESTS: int = _parse_int("RATE_LIMIT_REQUESTS", 120, minimum=1)
+    RATE_LIMIT_WINDOW_SECONDS: int = _parse_int("RATE_LIMIT_WINDOW_SECONDS", 60, minimum=1)
 
     # Analysis bounds
-    MAX_PR_FILES_FOR_AI: int = int(os.getenv("MAX_PR_FILES_FOR_AI", "20"))
-    MAX_DIFF_CHARS_FOR_AI: int = int(os.getenv("MAX_DIFF_CHARS_FOR_AI", "24000"))
+    MAX_PR_FILES_FOR_AI: int = _parse_int("MAX_PR_FILES_FOR_AI", 20, minimum=1)
+    MAX_DIFF_CHARS_FOR_AI: int = _parse_int("MAX_DIFF_CHARS_FOR_AI", 24000, minimum=1)
 
     def is_jwt_secret_ephemeral(self) -> bool:
         return not os.getenv("JWT_SECRET_KEY")
