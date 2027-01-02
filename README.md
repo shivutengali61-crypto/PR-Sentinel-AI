@@ -9,28 +9,41 @@ PR Sentinel AI analyzes GitHub pull requests and source snippets using an extens
 - **Extensible SAST Rule Registry** — Preserves all baseline rules (`SEC001`–`SEC010`, `QUAL001`–`QUAL002`) and adds `SEC011`–`SEC020` and `QUAL003`–`QUAL004` (24 total) with CWE/OWASP mappings, inline `# nosec` / `// pr-sentinel: ignore` suppression, test-file dampening, deduplication, and `0–10` risk scoring.
 - **Python AST Security Analyzer** (`AST001`–`AST008`) — Safe `ast.parse()` inspection with import alias resolution, multiline call detection, and YAML `SafeLoader` awareness. Never executes analyzed code.
 - **Lightweight Taint Analyzer** (`TAINT001`–`TAINT005`) — Intraprocedural source-to-sink tracking (SQL, OS command, eval/exec, filesystem path, SSRF) with sanitizer clearing (`shlex.quote`, `int`, `os.path.basename`, `html.escape`, etc.) and full data-flow trace paths.
-- **Gemini AI Review Engine** — Provider-abstracted REST integration passing API keys strictly via `x-goog-api-key` header, nonce-delimited prompt-injection defense, outbound credential redaction, Pydantic-validated JSON output, exponential backoff on 429/5xx, and graceful degradation when unavailable.
-- **Secure GitHub Integration** — Repository metadata, paginated PR retrieval and diff fetching, rate-limit header tracking, retries, HMAC-SHA256 webhook signature verification (`X-Hub-Signature-256`), and `X-GitHub-Delivery` duplicate event prevention. Never auto-posts PR comments or approves merges without explicit authorization.
-- **Persistence & Auth** — SQLAlchemy 2.0 ORM with Alembic migrations (PostgreSQL primary, SQLite zero-infra fallback), bcrypt password hashing, JWT authentication, audit logging, strict CORS allowlists, security headers, and sliding-window rate limiting.
+- **Multi-Provider AI Review Engine** — Supports Gemini (`x-goog-api-key` header) and OpenAI-compatible endpoints (OpenAI, Ollama, vLLM, Groq, OpenRouter) via `LLM_PROVIDER=auto|gemini|openai_compatible`, with nonce-delimited prompt-injection defense, self-test benchmark endpoint, outbound credential redaction, token/cost estimation, Pydantic-validated JSON output, exponential backoff on 429/5xx, and graceful degradation when unavailable.
+- **Advisory Policy Engine & Review Publisher** — Evaluates completed reviews against configurable per-repository thresholds (`max_critical`, `max_high`, `min_security_score`, `flag_prompt_injection`, `require_tests_for_sensitive_changes`) and builds diff-validated advisory `COMMENT` drafts with CWE/OWASP metadata and suggested regression tests. Never auto-approves or merges PRs.
+- **Secure GitHub Integration & Async Job Queue** — Repository metadata, paginated PR retrieval and diff fetching, rate-limit header tracking, retries, HMAC-SHA256 webhook signature verification (`X-Hub-Signature-256`), `X-GitHub-Delivery` duplicate event prevention, and a persisted `ReviewJob` queue with bounded retries.
+- **Persistence, Observability & Auth** — SQLAlchemy 2.0 ORM with Alembic migrations (PostgreSQL primary, SQLite zero-infra fallback), bcrypt password hashing, JWT authentication, audit logging, Prometheus metrics (`/api/metrics`), strict CORS allowlists, security headers, and sliding-window rate limiting.
 - **Full-Stack Dashboard** — Next.js 15, React 19, TypeScript, Tailwind CSS, and Lucide icons with landing page, auth, overview dashboard, repository management, live PR reviewer & direct code scanner, review details, findings explorer & triage, analytics, and settings/rule registry.
 
 ## Architecture
+
+```mermaid
+flowchart LR
+    GH["GitHub PRs & Webhooks"] --> API["FastAPI Backend"]
+    UI["Next.js 15 Dashboard"] --> API
+    API --> SAST["SAST + AST + Taint Analyzers"]
+    API --> LLM["Gemini / OpenAI-Compatible AI"]
+    API --> POL["Advisory Policy Engine"]
+    API --> Q["ReviewJob Queue"]
+    API --> DB["SQLAlchemy (SQLite / PostgreSQL)"]
+    API --> PUB["Advisory Comment Publisher"]
+```
 
 ```
 PR-Sentinel-AI/
 ├── backend/
 │   ├── main.py                       # FastAPI entrypoint, middleware, lifespan
-│   ├── alembic/                      # Database migrations (0001 initial schema)
+│   ├── alembic/                      # Database migrations
 │   ├── app/
 │   │   ├── api/
-│   │   │   ├── routes.py             # REST endpoints & verified GitHub webhooks
+│   │   │   ├── routes.py             # REST endpoints, metrics & verified webhooks
 │   │   │   └── schemas.py            # Pydantic request validation schemas
 │   │   ├── core/
 │   │   │   ├── config.py             # Environment-driven configuration
 │   │   │   └── security.py           # bcrypt, JWT, rate limiter, security headers
 │   │   ├── db/
 │   │   │   ├── database.py           # SQLAlchemy engine/session/health probe
-│   │   │   ├── models.py             # User, Repo, Review, Finding, AI, Webhook, Audit
+│   │   │   ├── models.py             # User, Repo, Review, Finding, Job, AI, Audit
 │   │   │   └── repository.py         # Persistence & audit helpers
 │   │   └── services/
 │   │       ├── diff_analyzer.py      # Unified Git patch & line-number parser
@@ -38,7 +51,10 @@ PR-Sentinel-AI/
 │   │       ├── rule_engine.py        # SEC001-SEC020, QUAL001-QUAL004
 │   │       ├── ast_analyzer.py       # Python AST analyzer (AST001-AST008)
 │   │       ├── taint_analyzer.py     # Lightweight taint analyzer (TAINT001-TAINT005)
-│   │       ├── ai_review_service.py  # Gemini provider & prompt-injection defense
+│   │       ├── ai_review_service.py  # Gemini & OpenAI-compatible AI + prompt defense
+│   │       ├── policy_engine.py      # Configurable advisory security policies
+│   │       ├── publisher_service.py  # Standard schema & diff-validated COMMENT drafts
+│   │       ├── job_queue.py          # Async webhook review job queue
 │   │       ├── github_service.py     # GitHub REST client & webhook HMAC verification
 │   │       └── review_service.py     # Full multi-stage review orchestrator
 │   └── tests/                        # Unit, rule, AST/taint, AI, GitHub, API tests
@@ -146,7 +162,7 @@ Dashboard URL: `http://localhost:3000`
 ```bash
 # Backend
 pytest -v
-ruff check backend/app/api backend/app/core backend/app/db backend/app/services/rule_registry.py backend/app/services/rule_engine.py backend/app/services/ast_analyzer.py backend/app/services/taint_analyzer.py backend/app/services/ai_review_service.py backend/app/services/github_service.py backend/app/services/review_service.py backend/main.py
+ruff check backend
 
 # Frontend
 cd frontend && npm run typecheck && npm run build
@@ -173,10 +189,17 @@ docker compose up --build -d
 - `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me` — Authentication
 - `GET /api/rules`, `PATCH /api/rules/{rule_id}` — Rule registry listing and auth-gated toggle
 - `GET /api/repositories`, `POST /api/repositories`, `DELETE /api/repositories/{id}` — Repo management
+- `PATCH /api/repositories/{repo_id}/policy` — Update per-repository advisory policy thresholds
 - `GET /api/repositories/{owner}/{repo}/pulls` — Live GitHub PR list
 - `GET /api/reviews`, `GET /api/reviews/{id}`, `DELETE /api/reviews/{id}` — Review history & details
+- `GET /api/reviews/{review_id}/export` — Export standardized findings and advisory review draft
+- `POST /api/reviews/{review_id}/publish` — Publish an advisory `COMMENT` review to GitHub (never auto-approves)
 - `GET /api/findings`, `GET /api/findings/{id}`, `PATCH /api/findings/{id}` — Findings explorer & triage
-- `GET /api/analytics` — Real aggregated security metrics
+- `GET /api/analytics` — Real aggregated security metrics and queue summary
+- `GET /api/metrics` — Prometheus-compatible text metrics
+- `GET /api/policies/default` — Default advisory policy configuration
+- `POST /api/security/prompt-injection-test` — Run built-in prompt-injection self-test benchmark
+- `GET /api/jobs`, `POST /api/jobs/{job_id}/run` — Inspect and execute queued webhook review jobs
 - `GET /api/settings/status` — Safe non-secret configuration diagnostics
 - `GET /api/audit-logs` — Authenticated audit log view
 - `POST /api/webhooks/github` — HMAC-SHA256 verified webhook receiver with duplicate delivery prevention
